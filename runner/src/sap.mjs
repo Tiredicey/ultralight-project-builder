@@ -20,7 +20,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 async function gotoWithFailover(page, ctx, buildUrl) {
   const tryGoto = async (host) => {
     const res = await page.goto(buildUrl(host), { waitUntil: 'domcontentloaded', timeout: 60000 })
-    if (res && res.status() >= 500) throw new Error(`HTTP ${res.status()} from ${host}`)
+    if (res && res.status() >= 400) throw new Error(`HTTP ${res.status()} from ${host}`)
     return res
   }
   try {
@@ -173,7 +173,6 @@ export async function login(page, ctx) {
 }
 
 export async function gotoTxn(page, ctx, code) {
-  page.once('dialog', (d) => d.accept().catch(() => {}))
   await gotoWithFailover(page, ctx, (h) => webgui(h, ctx.client, code))
   await settle(page, 1500)
   if (await isLoginPage(page)) {
@@ -183,55 +182,69 @@ export async function gotoTxn(page, ctx, code) {
     await settle(page, 1500)
   }
   const sb = await statusbar(page)
-  if (/not authorized|keine Berechtigung|does not exist/i.test(sb)) return { ok: false, reason: sb }
+  if (await isLoginPage(page)) return { ok: false, reason: `SAP login still required for ${code}` }
+  if (/not authori[sz]ed|keine Berechtigung|does not exist|unknown transaction|not allowed/i.test(sb)) return { ok: false, reason: sb }
+  if (!(await captureDom(page)).els.length) return { ok: false, reason: `WebGUI screen not found for ${code}` }
   return { ok: true, statusbar: sb }
 }
 
-export async function openFioriApp(page, ctx, appName, hash = '') {
-  if (hash) {
+export async function openFioriApp(page, ctx, appName, hash = '', txn = '') {
+  const fallback = /^[A-Z][A-Z0-9_]*$/.test(txn) && txn !== 'DOC'
+  const tiles = '.sapUshellTile:visible, .sapMGT:visible'
+  const shell = '#shell-header:visible, #sf:visible'
+  const result = (note) => ({ ok: true, note })
+  const opened = async (previousUrl) => {
+    await settle(page, 500)
+    return !(await isLoginPage(page)) && (page.url() !== previousUrl || hash) && (
+      (activeFrame(page) !== page.mainFrame()) ||
+      await page.locator('[id^="application-"][id$="-component"]:visible').first().waitFor({ timeout: 5000 }).then(() => true, () => false)
+    )
+  }
+  try {
     await gotoWithFailover(page, ctx, (h) => fioriUrl(h, ctx.client, hash))
-    await settle(page, 2000)
     if (await isLoginPage(page)) {
       const r = await login(page, { ...ctx, entry: 'flp' })
       if (!r.ok) return r
-      await gotoWithFailover(page, ctx, (h) => fioriUrl(h, ctx.client, hash))
-      await settle(page, 2000)
+      if (hash) await gotoWithFailover(page, ctx, (h) => fioriUrl(h, ctx.client, hash))
     }
-    return { ok: true, note: `Opened FLP #${hash}`, statusbar: await statusbar(page) }
-  }
-  if (!page.url().includes('/sap/bc/ui2/flp')) {
-    await gotoWithFailover(page, ctx, (h) => fioriUrl(h, ctx.client))
-    await settle(page, 2000)
-    if (await isLoginPage(page)) {
-      const r = await login(page, { ...ctx, entry: 'flp' })
-      if (!r.ok) return r
+    await page.locator(`${tiles}, ${shell}`).first().waitFor({ timeout: 15000 })
+    if (hash && await opened('')) return result(`Opened FLP #${hash}`)
+    const launch = async (selector, name) => {
+      const candidates = page.locator(selector)
+      const escaped = name.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+')
+      if (!escaped) return false
+      const exact = candidates.filter({ has: page.getByText(new RegExp(`^${escaped}$`, 'i')) }).or(candidates.filter({ hasText: new RegExp(`^\\s*${escaped}\\s*$`, 'i') }))
+      const partial = candidates.filter({ hasText: new RegExp(`\\b${escaped}\\b`, 'i') })
+      const exactCount = await exact.count()
+      const hit = exactCount === 1 ? exact : exactCount === 0 && !['QS23', 'QS42'].includes(txn) && await partial.count() === 1 ? partial : null
+      if (!hit) return false
+      const before = page.url()
+      await hit.click({ timeout: 2500 })
+      return opened(before)
     }
-  }
-  const re = new RegExp(String(appName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
-  const directTile = page.locator('.sapUshellTile, .sapMGT, [role="link"], [role="button"]').filter({ hasText: re }).first()
-  if (await directTile.count()) {
-    await directTile.click().catch(() => {})
-    await settle(page, 2200)
-    return { ok: true, note: `Opened Fiori tile: ${appName}`, statusbar: await statusbar(page) }
-  }
-  const searchBtn = page.locator('#sf, [aria-label*="Search" i], button[title*="Search" i]').first()
-  if (await searchBtn.count()) {
-    await searchBtn.click().catch(() => {})
-    await sleep(400)
-    const input = page.locator('#searchFieldInShell-input-inner, .sapMSFI, input[type="search"]').first()
-    if (await input.count()) {
-      await input.fill(appName)
-      await page.keyboard.press('Enter')
-      await settle(page, 1800)
-      const hit = page.locator('.sapUshellTile, .sapMGT, .sapUshellSearchTile, [role="listitem"]').filter({ hasText: re }).first()
-      if (await hit.count()) {
-        await hit.click().catch(() => {})
-        await settle(page, 2200)
-        return { ok: true, note: `Opened Fiori app via search: ${appName}`, statusbar: await statusbar(page) }
-      }
+    if (await launch(tiles, appName)) return result(`Opened Fiori tile: ${appName}`)
+    const search = page.locator('#sf:visible, [aria-label="Search" i]:visible, button[title="Search" i]:visible').first()
+    const input = page.locator('#searchFieldInShell-input-inner:visible, input.sapMSFI:visible, input[type="search"]:visible').first()
+    const results = '.sapUshellSearchTile:visible, .sapUshellSearchResultListItem:visible, [role="listitem"]:visible, [role="option"]:visible, .sapMGT:visible'
+    for (const term of [appName, ...(fallback ? [txn] : [])].filter(Boolean)) {
+      if (!(await input.isVisible())) await search.click({ timeout: 2500 })
+      await input.fill(term, { timeout: 2500 })
+      await input.press('Enter')
+      await settle(page, 500)
+      await page.locator(results).first().waitFor({ timeout: 5500 }).catch(() => {})
+      if (await launch(results, term)) return result(`Opened Fiori app via search: ${term}`)
     }
+  } catch (e) {
+    if (page.isClosed()) throw e
   }
-  return { ok: false, reason: `Fiori app "${appName}" tile not found on Launchpad` }
+  const location = new URL(page.url())
+  const reason = `Fiori app "${appName}" not found at ${location.origin}${location.pathname} (${await page.locator(tiles).count()} visible tiles)`
+  if (fallback) {
+    const r = await gotoTxn(page, ctx, txn)
+    if (r.ok) return { ...r, warn: true, note: `Fiori tile not found; opened WebGUI ${txn}` }
+    return { ...r, reason: `${reason}; ${r.reason}` }
+  }
+  return { ok: false, reason }
 }
 
 export async function captureVar(page, pattern) {
@@ -530,7 +543,7 @@ export async function recoverSession(page, ctx) {
   if (/timed out|session.*(expired|ended)|Sitzung/i.test(pop)) {
     const b = await dialogButton(page, ['Reload', 'OK', 'Neu laden'])
     notes.push(b ? `SAP session timeout popup: clicked ${b.t}` : 'SAP session timeout popup seen')
-    if (!b) await page.goto(webgui(ctx.host, ctx.client), { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {})
+    if (!b) await page.goto(ctx.entry === 'flp' ? fioriUrl(ctx.host, ctx.client) : webgui(ctx.host, ctx.client), { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {})
     await settle(page, 1500)
   }
   if (await isLoginPage(page)) {

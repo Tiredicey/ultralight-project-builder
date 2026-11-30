@@ -65,7 +65,7 @@ export const TASKS = [
   {
     id: 5, title: 'Analyze Final Costs', role: 'Production Manager', area: 'EAM', txn: 'FLP: Find Maintenance Orders', shot: true,
     steps: (d) => [
-      S({ op: 'fioriApp', app: 'Find Maintenance Orders', label: 'Open Find Maintenance Orders' }),
+      S({ op: 'fioriApp', app: 'Find Maintenance Orders', txn: 'IW38', label: 'Open Find Maintenance Orders' }),
       S({ op: 'manual', label: 'Open order Costs tab', instruction: `Search Order "{orderNumber}", open it, and navigate to the Costs tab showing planned vs actual costs.`, values: { Order: '{orderNumber}', Tab: 'Costs' } }),
       S({ op: 'shot', name: 'eam-t5-costs', caption: 'Task 5: Maintenance Order Costs tab (planned vs actual)' })
     ]
@@ -81,14 +81,14 @@ export const TASKS = [
   {
     id: 7, title: 'Complete Order for Business', role: 'Production Manager', area: 'EAM', txn: 'FLP: Find Maintenance Orders', shot: false,
     steps: (d) => [
-      S({ op: 'fioriApp', app: 'Find Maintenance Orders', label: 'Open Find Maintenance Orders' }),
+      S({ op: 'fioriApp', app: 'Find Maintenance Orders', txn: 'IW38', label: 'Open Find Maintenance Orders' }),
       S({ op: 'manual', label: 'Complete (Business)', instruction: `Open Order "{orderNumber}", choose Complete (Business), tick "Complete assigned notifications", and Save.`, values: { Order: '{orderNumber}', Action: 'Complete (Business)', Notifications: 'Complete assigned notifications' } })
     ]
   },
   {
     id: 8, title: 'Review Equipment Order History', role: 'Production Manager', area: 'EAM', txn: 'FLP: Find Maintenance Orders', shot: true,
     steps: (d) => [
-      S({ op: 'fioriApp', app: 'Find Maintenance Orders', label: 'Open Find Maintenance Orders' }),
+      S({ op: 'fioriApp', app: 'Find Maintenance Orders', txn: 'IW38', label: 'Open Find Maintenance Orders' }),
       S({ op: 'manual', label: 'Open Completed Equipment History (Operations)', instruction: `Filter Status "Completed for Business" and Technical Object "${d.techObjId}". Open equipment history and select the Operations tab.`, values: { Status: 'Completed for Business', 'Technical Object': d.techObjId, Tab: 'Operations' } }),
       S({ op: 'shot', name: 'eam-t8-history-ops', caption: 'Task 8: Equipment Order History - Operations tab' }),
       S({ op: 'tab', names: ['Costs'], optional: true, label: 'Switch to Costs tab' }),

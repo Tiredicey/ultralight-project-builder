@@ -49,7 +49,7 @@ const ensureSchema = async (c: Context<Env>) => {
   hasWatch = true
   ensured = true
 }
-const planOf = (sapUser: string, tasks: number[], mode: string, packId: string = DEFAULT_PACK_ID) => (mode === 'validate' ? validatePlan(sapUser, tasks, packId) : planFor(sapUser, tasks, packId))
+const planOf = (sapUser: string, tasks: number[], mode: string, packId: string = DEFAULT_PACK_ID) => (['validate', 'observe'].includes(mode) ? validatePlan(sapUser, tasks, packId) : planFor(sapUser, tasks, packId, mode))
 
 const secretOf = (c: Context<Env>) => c.env.APP_SECRET || 'local-dev-secret-change-me'
 const j = <T>(s: string | null | undefined, d: T): T => { try { return s ? JSON.parse(s) : d } catch { return d } }

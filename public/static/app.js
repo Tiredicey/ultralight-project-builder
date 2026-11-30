@@ -526,11 +526,12 @@ function paintJob() {
       <div class="row" style="justify-content:space-between"><h3>${esc(p.title || 'Your turn')}</h3><span class="pill warn">${esc(p.stepKey || '')}</span></div>
       <p class="small">${esc(p.instruction || p.reason || '')}</p>
       ${p.error ? `<p class="small" style="color:var(--err)">${esc(p.error)}</p>` : ''}
-      <div class="row"><button class="btn primary sm" id="pRetry">Retry automation</button><button class="btn sm" id="pContinue">I did it, continue</button><button class="btn sm" id="pSkip">Skip</button></div>
+      <div class="row">${p.manual ? '' : '<button class="btn primary sm" id="pRetry">Retry automation</button>'}<button class="btn ${p.manual ? 'primary ' : ''}sm" id="pContinue">I did it, continue</button><button class="btn sm" id="pSkip">Skip</button></div>
       ${nVals ? `<details ${nVals <= 4 ? 'open' : ''}><summary class="small">Values to type (${nVals})</summary><dl>${Object.entries(p.values).map(([k, val]) => `<dt>${esc(k)}</dt><dd>${esc(val)}</dd><button class="btn sm" data-copy="${esc(val)}" type="button">Copy</button>`).join('')}</dl></details>` : ''}
     </div>` : ''
     pEl.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => { navigator.clipboard?.writeText(b.dataset.copy); send({ type: 'type', text: b.dataset.copy }); toast('Typed into the focused SAP field') }))
-    if ($('#pContinue')) { $('#pContinue').onclick = () => send({ type: 'continue' }); $('#pRetry').onclick = () => { send({ type: 'retry' }); toast('Retrying automatically') }; $('#pSkip').onclick = () => send({ type: 'skip' }) }
+    if ($('#pContinue')) { $('#pContinue').onclick = () => send({ type: 'continue' }); $('#pSkip').onclick = () => send({ type: 'skip' }) }
+    if ($('#pRetry')) $('#pRetry').onclick = () => { send({ type: 'retry' }); toast('Retrying automatically') }
   }
   const pause = $('#ctl [data-c="pause"]'), resume = $('#ctl [data-c="resume"]')
   if (pause && resume) { pause.disabled = !live || j.status === 'paused'; resume.disabled = !live || j.status !== 'paused' }
