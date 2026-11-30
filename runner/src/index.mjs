@@ -59,11 +59,13 @@ const ERR_RE = /(does not exist|not allowed|not authorized|keine Berechtigung|in
 const isErr = async (page) => page.evaluate(() => !!document.querySelector('[class*="MessageBar"][class*="rror"], [class*="sbar"] [class*="rror"], [class*="Msg"][class*="rror"] , [title="Error"], [aria-label="Error"]')).catch(() => false)
 
 const EVENT_CAP = 600
-const RETRYABLE = /Read-back differs|missing after Enter|already exists$|No free row for|Create button not found|Create > Project menu item not found|Project definition fields not found|Tree object .* not found|Clicked tree row but header|not open, title|Internal processing grid not found|Button .* not found|not in DOM|Target (page|closed)|Execution context was destroyed|Timeout \d+ms/i
+const RETRYABLE = /Read-back differs|missing after Enter|already exists$|No free row for|Create button not found|Create > Project menu item not found|Project definition fields not found|Tree object .* not found|Clicked tree row but header|not open, title|Internal processing grid not found|Button .* not found|Fiori app .* not found|not in DOM|Target (page|closed)|Execution context was destroyed|Timeout \d+ms/i
 
 class Job {
   constructor(job, plan, browser) {
     this.job = job; this.plan = plan; this.browser = browser
+    this.readOnly = ['observe', 'validate'].includes(job.mode)
+    this.unattended = this.readOnly || (job.mode === 'auto' && job.packId === 'it2406_07_lab1')
     this.steps = plan.steps; this.idx = 0; this.status = 'running'; this.prompt = null
     this.events = []; this.paused = false
     this.stepOnce = false; this.aborted = false; this.seq = 0; this.lastHash = ''; this.lastFrameAt = 0; this.activeAt = Date.now(); this.target = null
@@ -83,20 +85,25 @@ class Job {
   async start() {
     this.context = await this.browser.newContext({ viewport: VIEW, deviceScaleFactor: 1, locale: 'en-US', ignoreHTTPSErrors: false })
     this.page = await this.context.newPage()
-    this.page.on('dialog', (d) => d.accept().catch(() => {}))
+    this.page.on('dialog', (d) => (this.readOnly || this.job.packId === 'it2406_07_lab1' ? d.dismiss() : d.accept()).catch(() => {}))
     this.rctx.page = this.page
     this.alive = true
     this.syncLoop = this.loopSync()
     this.frameLoop = this.loopFrames()
     try {
       await this.flush('running')
-      if (!this.ctx.password) {
+      if (this.readOnly && !this.plan.readOnly) throw new Error('Read-only plan unavailable; update the control site before running this job')
+      if (this.job.packId === 'it2406_06_pt1') {
+        this.ev('info', 'Document review only; no SAP connection', 'login')
+      } else if (!this.ctx.password) {
+        if (this.unattended) throw new Error(`No runner password for ${this.ctx.user}`)
         const entryUrl = this.ctx.entry === 'flp' ? fioriUrl(this.ctx.host, this.ctx.client) : webgui(this.ctx.host, this.ctx.client)
         await this.page.goto(entryUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
         await settle(this.page, 1000)
         await this.handoff({ title: 'SAP password needed', instruction: `No password for ${this.ctx.user}. Log in on the canvas yourself, then press Done.` }, 'login')
       } else {
         const r = await login(this.page, this.ctx)
+        if (!r.ok && this.unattended) throw new Error(r.reason)
         if (!r.ok && r.needsHuman) await this.handoff({ title: 'SAP needs you at login', instruction: r.reason }, 'login')
         else if (!r.ok) { this.ev('error', r.reason, 'login'); await this.handoff({ title: 'Login failed', instruction: `${r.reason}. Log in on the canvas or abort.`, error: r.reason }, 'login') }
         else this.ev('ok', `Logged in as ${this.ctx.user} on ${this.ctx.host} client ${SAP_CLIENT} (${this.ctx.entry})`, 'login', { statusbar: await statusbar(this.page) })
@@ -109,7 +116,8 @@ class Job {
         let s = this.steps[this.idx]
         if (this.waited) {
           this.waited = false
-          const rc = await recoverSession(this.page, { ...this.ctx, password: this.secret }).catch(() => ({ ok: true, notes: [] }))
+          const rc = await recoverSession(this.page, { ...this.ctx, password: this.secret })
+          if (!rc.ok) throw new Error(rc.reason)
           const back = this.reopenFor(s)
           const proj = back != null ? this.steps[back].project : null
           const moved = proj && !(await this.page.title().catch(() => '')).includes(proj)
@@ -117,6 +125,9 @@ class Job {
           if ((rc.notes.length || moved) && back != null && back < this.idx) {
             this.ev('info', `Screen changed while paused; reopening ${proj} from step ${this.steps[back].key} before continuing`, s.key)
             this.results.ok = Math.max(0, this.results.ok - (this.idx - back)); this.idx = back; s = this.steps[back]
+          } else if (rc.notes.length && this.screen && !['txn', 'fioriApp'].includes(s.op)) {
+            const reopened = await this.exec(this.screen)
+            if (!reopened.ok) throw new Error(reopened.reason)
           }
         }
         const out = await this.exec(s).catch((e) => ({ ok: false, reason: e.message }))
@@ -139,10 +150,20 @@ class Job {
               this.ev('warn', `${out.reason || 'Step failed'}. ${rc.notes.join('. ') || `Reopening and retrying automatically (${tries + 1} of 3)`}`, s.key)
               const back = this.reopenFor(s)
               if (back != null) { this.results.ok = Math.max(0, this.results.ok - (this.idx - back)); this.idx = back }
+              else if (rc.notes.length && this.screen && !['txn', 'fioriApp'].includes(s.op)) {
+                const reopen = await this.exec(this.screen)
+                if (!reopen.ok) throw new Error(reopen.reason)
+              }
               continue
             }
           }
           this.ev('error', out.reason || 'Step failed', s.key, { statusbar: await statusbar(this.page), popup: await popupText(this.page) })
+          if (this.unattended) {
+            this.results.failed++
+            this.idx++
+            while (this.idx < this.steps.length && this.steps[this.idx].task === s.task) { this.idx++; this.results.skipped++ }
+            continue
+          }
           const d = await this.handoff({ title: `Step ${s.key} needs you`, instruction: `${s.label}. Automation could not finish this. Fix it on the canvas and press Done, or retry.`, error: out.reason, values: s.values || valuesOf(s, this.ctx.vars) }, s.key)
           if (d === 'retry') continue
           if (d === 'skip') { this.results.skipped++; this.idx++; continue }
@@ -152,8 +173,8 @@ class Job {
       }
       const ev = this.steps.filter((x) => x.evidenceOnly).length
       const passed = Math.max(0, this.results.ok - this.steps.slice(0, this.idx).filter((x) => x.evidenceOnly).length)
-      const summary = this.plan.validate ? `${passed} of ${this.steps.length - ev} checkable tasks pass in SAP${this.results.failed ? `, ${this.results.failed} not complete` : ''}${ev ? `; ${ev} screenshot task(s) to check by eye` : ''}` : `${this.results.ok} verified, ${this.results.manual} by operator, ${this.results.skipped} skipped`
-      await this.flush(this.aborted ? 'aborted' : 'done', { result: { ...this.results, summary } })
+      const summary = this.plan.validate ? `${passed} of ${this.steps.length - ev} checkable tasks pass in SAP${this.results.failed ? `, ${this.results.failed} not complete` : ''}${ev ? `; ${ev} screenshot task(s) to check by eye` : ''}` : `${this.results.ok} verified, ${this.results.manual} by operator, ${this.results.skipped} skipped${this.results.failed ? `, ${this.results.failed} failed` : ''}`
+      await this.flush(this.aborted ? 'aborted' : this.results.failed && !this.plan.validate ? 'failed' : 'done', { result: { ...this.results, summary } })
       this.ev('info', `Finished: ${summary}`)
     } catch (e) {
       this.ev('error', `Runner crashed: ${e.message}`)
@@ -238,7 +259,7 @@ class Job {
       else if (c.type === 'resume') { this.paused = false; this.ev('info', 'Resumed') }
       else if (c.type === 'step') { this.paused = false; this.stepOnce = true }
       else if (c.type === 'abort') { this.aborted = true; this.decide('abort'); this.ev('warn', 'Aborted by operator') }
-      else if (['continue', 'retry', 'skip'].includes(c.type)) { if (this.prompt) this.decide(c.type); else if (c.type === 'skip') { this.idx = Math.min(this.idx + 1, this.steps.length); this.ev('warn', 'Step skipped by operator') } else this.paused = false }
+      else if (['continue', 'retry', 'skip'].includes(c.type)) { if (this.prompt) { if (!(c.type === 'retry' && this.prompt.manual)) this.decide(c.type) } else if (c.type === 'skip') { this.idx = Math.min(this.idx + 1, this.steps.length); this.ev('warn', 'Step skipped by operator') } else this.paused = false }
       else if (c.type === 'capture') await this.evidence(`manual-${Date.now()}`, 'Manual capture from the canvas', null)
     } catch (e) { this.ev('warn', `Command ${c.type} failed: ${e.message}`) }
   }
@@ -252,11 +273,12 @@ class Job {
 
   async handoff(prompt, stepKey) {
     this.prompt = { ...prompt, stepKey }
+    const decision = new Promise((r) => { this.resolver = r })
     this.ev('warn', `Waiting for operator: ${prompt.title}`, stepKey)
     await this.flush('waiting')
-    const d = await new Promise((r) => { this.resolver = r })
+    const d = await decision
     this.paused = false
-    this.waited = true
+    this.waited = stepKey !== 'login' && !!this.screen
     await this.flush('running')
     return d
   }
@@ -287,8 +309,6 @@ class Job {
     this.ev('ok', `Evidence captured: ${caption}`, null)
   }
 
-  observeBlocked(s) { return this.job.mode === 'observe' && !['txn', 'fioriApp', 'captureVar', 'openProject', 'overview', 'tab', 'shot', 'expectText', 'expect', 'expectField', 'node', 'dismiss', 'popupField'].includes(s.op) && !(s.op === 'recipe' && ['treeSelect', 'costReport', 'networkGraph'].includes(s.name)) }
-
   async verify(note, extra = {}) {
     const sb = await statusbar(this.page)
     if (await isErr(this.page) || (sb && ERR_RE.test(sb) && !/saved|gesichert|posted|created|changed/i.test(sb))) return { ok: false, reason: `SAP says: ${sb || 'error indicator shown'}`, statusbar: sb }
@@ -299,18 +319,30 @@ class Job {
     const p = this.page, d = this.plan.data
     const sub = (v) => subst(v, this.ctx.vars)
     this.target = null
-    if (this.observeBlocked(s)) return { skipped: true, reason: `${s.label} (observe mode is read-only)` }
+    const display = this.job.packId === 'it2406_07_lab1' && ['QS23', 'QS42'].includes(this.screen?.txn) && this.screen.task === s.task
+    const checker = s.op === 'validate' && this.job.packId === 'it2406_pt1' && this.plan.validate
+    if (this.readOnly && !['txn', 'fioriApp', 'shot', 'expectText'].includes(s.op) && !checker && !(display && (s.op === 'fill' || (s.op === 'key' && ['Enter', 'F8'].includes(s.press))))) {
+      return { ok: false, soft: true, reason: `${s.label || s.op} blocked in read-only mode` }
+    }
     if (s.op === 'validate') return this.validateTask(s)
     if (s.op === 'manual') {
       if (s.optional && this.job.mode === 'auto') return { skipped: true, reason: `${s.label} is optional` }
-      const dcs = await this.handoff({ title: s.label, instruction: sub(s.instruction || ''), values: s.values ? Object.fromEntries(Object.entries(s.values).map(([k, v]) => [k, sub(v)])) : undefined }, s.key)
+      const dcs = await this.handoff({ title: s.label, manual: true, instruction: sub(s.instruction || ''), values: s.values ? Object.fromEntries(Object.entries(s.values).map(([k, v]) => [k, sub(v)])) : undefined }, s.key)
       if (dcs === 'skip') return { skipped: true, reason: s.label }
-      if (dcs === 'retry') return { redo: true }
       return { ok: true, warn: true, manual: true, note: `${s.label}: done by operator`, statusbar: await statusbar(p) }
     }
     if (s.op !== 'shot') this.rctx.vars.fastShot = false
-    if (s.op === 'txn') { const r = await gotoTxn(p, this.ctx, s.code); if (!r.ok) return r; const w = s.code === 'CJ20N' ? await projectBuilderWelcome(p) : []; return { ok: true, note: `${s.code} open${w.length ? ` (${w.join('; ')})` : ''}`, statusbar: r.statusbar } }
-    if (s.op === 'fioriApp') { const r = await openFioriApp(p, this.ctx, sub(s.app || ''), sub(s.hash || '')); return r.ok ? { ok: true, note: r.note, statusbar: r.statusbar } : r }
+    if (s.op === 'txn' || s.op === 'fioriApp') {
+      this.screen = null
+      const ctx = { ...this.ctx, password: this.secret }
+      const r = s.op === 'txn' ? await gotoTxn(p, ctx, s.code) : await openFioriApp(p, ctx, sub(s.app || ''), sub(s.hash || ''), s.txn || '')
+      this.ctx.host = ctx.host
+      if (!r.ok) return r
+      const w = s.code === 'CJ20N' && !this.readOnly ? await projectBuilderWelcome(p) : []
+      const verified = await this.verify(r.note || `${s.code} open${w.length ? ` (${w.join('; ')})` : ''}`, { warn: r.warn })
+      if (verified.ok) this.screen = s
+      return verified
+    }
     if (s.op === 'click') { const hit = await clickButton(p, s.names.map((n) => (n instanceof RegExp ? n : sub(n)))); return hit ? { ok: true, note: `Clicked ${hit.t}` } : (s.optional ? { ok: true, note: `Button ${s.names[0]} not present` } : { ok: false, reason: `Button ${s.names.join(' / ')} not found` }) }
     if (s.op === 'captureVar') {
       const val = await captureVar(p, s.pattern)
@@ -319,7 +351,7 @@ class Job {
       return { ok: true, note: `Captured ${s.varName} = ${val}`, readback: val }
     }
     if (s.op === 'dismiss') { const r = await handlePopups(p, (s.buttons || []).map((b) => new RegExp(`^${b}$`, 'i'))); return { ok: true, note: r ? `Popup handled: ${r.clicked || 'left open'}` : 'No popup' } }
-    if (s.op === 'key') { await p.keyboard.press(s.press); await settle(p, 900); await handlePopups(p, [/^Yes$/i, /^Continue$/i, /^OK$/i]); return this.verify(`${s.press} pressed`) }
+    if (s.op === 'key') { await p.keyboard.press(s.press); await settle(p, 900); if (!display) await handlePopups(p, [/^Yes$/i, /^Continue$/i, /^OK$/i]); return this.verify(`${s.press} pressed`) }
     if (s.op === 'tab') { const t = await clickTab(p, s.names); if (!t) return s.optional ? { ok: true, note: 'Tab not present, continuing' } : { ok: false, reason: `Tab ${s.names.join(' / ')} not found` }; return { ok: true, note: `Tab ${t.t}` } }
     if (s.op === 'shot') { await settle(p, 500); await this.evidence(s.name, s.caption, s.task); return { ok: true, note: `Screenshot ${s.name}` } }
     if (s.op === 'save') return saveProject(this.rctx, s)
@@ -366,7 +398,7 @@ class Job {
     }
     if (s.op === 'menu') { const r = await clickMenu(p, s.path); if (!r.ok) return r; await handlePopups(p); return this.verify(`Menu ${s.path.join(' > ')}`) }
     if (s.op === 'expect') { const sb = await statusbar(p); return new RegExp(s.statusbar, 'i').test(sb) ? { ok: true, note: `Status bar: ${sb}`, statusbar: sb } : { ok: false, reason: `Expected status /${s.statusbar}/, got "${sb}"` } }
-    if (s.op === 'expectText') { await settle(p, 800); const found = await p.evaluate((t) => (document.body?.innerText || '').includes(t), s.text); return found ? { ok: true, note: `Found ${s.text}`, readback: s.text } : { ok: false, reason: `Value ${s.text} not on screen. Verify the report manually.` } }
+    if (s.op === 'expectText') { await settle(p, 800); const found = (await Promise.all(p.frames().map((f) => f.getByText(s.text, { exact: true }).locator('visible=true').count().catch(() => 0)))).some(Boolean); return found ? { ok: true, note: `Found ${s.text}`, readback: s.text } : { ok: false, reason: `Value ${s.text} not on screen. Verify the report manually.` } }
     if (s.op === 'expectField') { const f = await findByLabel(p, s.titles); if (!f) return { ok: false, reason: `Field ${s.titles[0]} not found` }; if (s.contains) return String(f.v).includes(s.contains) ? { ok: true, note: `${f.t} = ${f.v}`, readback: f.v } : { ok: false, reason: `${f.t} is "${f.v}", expected to contain ${s.contains}` }; const v = (f.v || '').replace(/[^\d.,]/g, ''); return parseFloat(v.replace(/,/g, '')) === Number(s.value) ? { ok: true, note: `${f.t} = ${f.v}`, readback: f.v } : { ok: false, reason: `${f.t} is "${f.v}", expected ${s.value}` } }
     if (s.op === 'popupField') {
       const txt = await waitPopup(p, new RegExp(s.titles.map(escRe).join('|'), 'i'), s.wait || 8000) || await popupText(p)
@@ -377,17 +409,18 @@ class Job {
       return this.verify(`${s.titles[0]} = ${s.value}`)
     }
     if (s.op === 'fill') {
-      const done = []
+      const fields = []
       for (const [labels, raw] of s.fields) {
-        const v = sub(raw)
         const f = await findByLabel(p, labels)
-        if (!f) return { ok: false, reason: `Field "${labels[0]}" not found on screen` }
+        if (!f || f.ro) return { ok: false, reason: `Editable field "${labels[0]}" not found on screen` }
+        fields.push([f, labels[0], sub(raw)])
+      }
+      for (const [f, , v] of fields) {
         this.target = f.id
         await typeInto(p, f, v)
-        done.push(`${labels[0]}=${v}`)
       }
       await p.keyboard.press('Tab'); await settle(p, 400)
-      return { ok: true, note: done.join(', ') }
+      return { ok: true, note: fields.map(([, name, value]) => `${name}=${value}`).join(', ') }
     }
     if (s.op === 'clear') { let n = 0; for (const t of s.titles) { const f = await findByLabel(p, [t]); if (f && f.v) { await typeInto(p, f, ''); n++ } } return { ok: true, note: `Cleared ${n} field(s)` } }
     if (s.op === 'check') {

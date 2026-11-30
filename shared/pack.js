@@ -45,7 +45,7 @@ export const CHECKS = pt1.CHECKS
 
 export const dataFor = (sfx, packId = DEFAULT_PACK_ID) => getPack(packId).dataFor(sfx)
 
-export const planFor = (sapUser, taskIds, packId = DEFAULT_PACK_ID) => {
+export const planFor = (sapUser, taskIds, packId = DEFAULT_PACK_ID, mode) => {
   const sfx = suffixOf(sapUser)
   if (!sfx) throw new Error(`Invalid SAP user ${sapUser} (expected LEARN-###)`)
   const pack = getPack(packId)
@@ -53,11 +53,15 @@ export const planFor = (sapUser, taskIds, packId = DEFAULT_PACK_ID) => {
   const wanted = taskIds?.length ? new Set(taskIds.map(Number)) : null
   const tasks = pack.TASKS.filter((t) => !wanted || wanted.has(t.id)).map((t) => ({
     id: t.id, title: t.title, role: t.role, area: t.area, txn: t.txn, shot: t.shot,
-    steps: t.steps(d).map((s, i) => ({ key: `${t.id}.${i + 1}`, task: t.id, ...s }))
+    steps: (mode === 'assist' && t.assistSteps ? t.assistSteps(d) : t.steps(d)).map((s, i) => ({
+      key: `${t.id}.${i + 1}`, task: t.id, ...s,
+      ...(s.op === 'fioriApp' ? { txn: s.txn ?? (/^[A-Z][A-Z0-9_]*$/.test(t.txn) && t.txn !== 'DOC' ? t.txn : '') } : {})
+    }))
   }))
   return {
     packId: pack.PACK_META.id,
     pack: pack.PACK_META,
+    entry: pack.PACK_META.entry || 'webgui',
     sapUser: sapUser.toUpperCase(),
     data: d,
     tasks,
@@ -85,6 +89,13 @@ export const taskSheet = (sapUser, packId = DEFAULT_PACK_ID) => {
 
 export const validatePlan = (sapUser, taskIds, packId = DEFAULT_PACK_ID) => {
   const pack = getPack(packId)
-  if (typeof pack.validatePlan === 'function') return pack.validatePlan(sapUser, taskIds)
-  return planFor(sapUser, taskIds, pack.PACK_META.id)
+  const plan = planFor(sapUser, taskIds, pack.PACK_META.id)
+  if (pack === pt1) return { ...plan, ...pack.validatePlan(sapUser, taskIds), readOnly: true }
+  const tasks = plan.tasks.map((t) => ({
+    ...t,
+    steps: pack === lab07_1 ? t.steps : t.steps.filter((s) => ['fioriApp', 'txn'].includes(s.op)).flatMap((s) => [s, {
+      op: 'shot', task: t.id, key: `${s.key}.v`, name: `v-entry-${s.key}`, caption: `Screen entry only: ${s.label}`
+    }])
+  }))
+  return { ...plan, readOnly: true, tasks, steps: tasks.flatMap((t) => t.steps) }
 }
