@@ -76,3 +76,20 @@ test('required QM retry-only checkpoints cannot be acknowledged or skipped', asy
     assert.equal(decision, 'retry')
   }
 })
+
+test('SAP field lookup uses exact labels and excludes value-help buttons', async () => {
+  const { chromium } = await import('playwright')
+  const { visibleSapInput } = await import('../src/sap.mjs')
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage()
+    await page.setContent('<span id="plant-label">Plant</span><input aria-labelledby="plant-label"><button title="Plant">Value help</button><input title="Material Number"><input title="Plant" hidden>')
+    await visibleSapInput(page, 'Plant').fill('SD00')
+    await visibleSapInput(page, 'Material Number').fill('ORWN1613')
+    assert.equal(await visibleSapInput(page, 'Plant').inputValue(), 'SD00')
+    assert.equal(await visibleSapInput(page, 'Material Number').inputValue(), 'ORWN1613')
+    await page.locator('body').evaluate(el => el.insertAdjacentHTML('beforeend', '<input title="Plant">'))
+    assert.equal(await visibleSapInput(page, 'Plant').count(), 2)
+    await assert.rejects(visibleSapInput(page, 'Plant').fill('WRONG'), /strict mode/)
+  } finally { await browser.close() }
+})

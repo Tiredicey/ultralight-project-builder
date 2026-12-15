@@ -141,6 +141,12 @@ export async function popupText(page) {
   }).catch(() => '')
 }
 
+// WebGUI sometimes puts the field name in a linked label instead of title.
+export function visibleSapInput(frame, label) {
+  return frame.locator(`input[title=${JSON.stringify(label)}]:visible`)
+    .or(frame.getByRole('textbox', { name: label, exact: true }).and(frame.locator('input:visible')))
+}
+
 export async function isLoginPage(page) {
   return page.evaluate(() => !!document.querySelector('input[name="sap-password"], #sap-password, #PASSWORD_FIELD-inner')).catch(() => false)
 }

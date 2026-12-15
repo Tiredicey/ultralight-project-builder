@@ -1,6 +1,6 @@
 import { chromium } from 'playwright'
 import { createHash } from 'node:crypto'
-import { VIEW, webgui, fioriUrl, settle, isLoginPage, captureDom, statusbar, popupText, login, gotoTxn, openFioriApp, captureVar, findByLabel, typeInto, clickButton, clickTab, selectNode, grids, resolveColumns, writeCell, readCell, clickMenu, handlePopups, clickTitle, selectTreeObject, expandProjectTree, treeRows, openProjectFromWorklist, clearOwnLocks, waitPopup, popupInput, recoverSession, projectBuilderWelcome, openProject } from './sap.mjs'
+import { VIEW, webgui, fioriUrl, settle, isLoginPage, visibleSapInput, captureDom, statusbar, popupText, login, gotoTxn, openFioriApp, captureVar, findByLabel, typeInto, clickButton, clickTab, selectNode, grids, resolveColumns, writeCell, readCell, clickMenu, handlePopups, clickTitle, selectTreeObject, expandProjectTree, treeRows, openProjectFromWorklist, clearOwnLocks, waitPopup, popupInput, recoverSession, projectBuilderWelcome, openProject } from './sap.mjs'
 import { RECIPES, saveProject } from './recipes.mjs'
 import { Checker } from './checks.mjs'
 import { loadEnv, localAccounts } from './env.mjs'
@@ -193,7 +193,7 @@ export class Job {
             while (this.idx < this.steps.length && this.steps[this.idx].task === s.task) { this.idx++; this.results.skipped++ }
             continue
           }
-          const d = await this.handoff({ title: `Step ${s.key} needs you`, required: this.qmWorkflow, instruction: this.qmWorkflow && !retryEntry ? `${s.label || s.caption}. Check the exact SAP document before continuing. Do not repost an action with an unknown outcome.` : `${s.label}. Automation could not finish this. Fix it on the canvas and press Done, or retry.`, error: out.reason, values: s.values || valuesOf(s, this.ctx.vars) }, s.key)
+          const d = await this.handoff({ title: `Step ${s.key} needs you`, required: this.qmWorkflow, retryOnly: this.qmWorkflow && retryEntry, instruction: this.qmWorkflow && retryEntry ? `${s.label}. Restore SAP access if needed and retry opening this transaction. The runner will not advance on an unverified entry screen.` : this.qmWorkflow && !retryEntry ? `${s.label || s.caption}. Check the exact SAP document before continuing. Do not repost an action with an unknown outcome.` : `${s.label}. Automation could not finish this. Fix it on the canvas and press Done, or retry.`, error: out.reason, values: s.values || valuesOf(s, this.ctx.vars) }, s.key)
           if (d === 'retry') continue
           if (d === 'skip') { this.results.skipped++; this.idx++; continue }
           this.results.manual++; this.ev('warn', 'Marked done by operator, not verified by automation', s.key, { statusbar: await statusbar(this.page) }); this.idx++
@@ -364,8 +364,8 @@ export class Job {
       if (this.job.packId !== 'it2406_07_pt1' || this.screen?.code !== 'LB11' || s.task !== 11) return { ok: false, reason: 'Verified LB11 entry is required before warehouse lookup' }
       if (!(await p.title()).includes('Display Transfer Requirement: List for Material')) return { ok: false, reason: 'The SAP warehouse lookup screen changed' }
       for (const [label, value] of [['Warehouse Number / Warehouse Complex', d.warehouse], ['Material Number', d.material], ['Plant', d.plant], ['Storage Location', d.storLoc]]) {
-        const field = p.locator(`input[title=${JSON.stringify(label)}]:visible`)
-        await field.fill(value, { timeout: 15000 })
+        const field = visibleSapInput(p, label)
+        await field.fill(value, { timeout: 20000 })
         if (await field.inputValue() !== value) return { ok: false, reason: `SAP lookup field did not retain ${label}` }
       }
       await p.keyboard.press('Enter')
