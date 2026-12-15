@@ -15,7 +15,7 @@ const SESSION_DAYS = 14
 const FRAME_MAX = 1_800_000
 const EVIDENCE_MAX = 1_900_000
 const ACTIVE = ['queued', 'claimed', 'running', 'paused', 'waiting']
-export const RUNNER_LATEST = '1.3.5'
+export const RUNNER_LATEST = '1.3.6'
 const ONLINE_MS = 75_000
 const HEARTBEAT_MS = 30_000
 const WATCH_MS = 45_000
@@ -356,6 +356,7 @@ api.post('/jobs', async (c) => {
   const pack = getPack(typeof b.packId === 'string' ? b.packId : DEFAULT_PACK_ID)
   const validIds = new Set(pack.TASKS.map((t: any) => t.id))
   const tasks = (Array.isArray(b.tasks) ? b.tasks : []).map(Number).filter((n: number) => validIds.has(n))
+  if (Array.isArray(b.tasks) && b.tasks.length && tasks.length !== b.tasks.length) return c.json({ error: 'Selected tasks no longer match this pack. Reload the launch screen and select tasks again.' }, 400)
   const mode = ['assist', 'auto', 'observe', 'validate'].includes(b.mode) ? b.mode : 'assist'
   const plan = planOf(sapUser, tasks, mode, pack.PACK_META.id)
   const secret = b.password ? await seal(secretOf(c), String(b.password)) : null
@@ -635,7 +636,7 @@ api.post('/runner/claim', async (c) => {
     for (const d of lost) {
       if (quotaNow()) break
       await soft(c.env.DB.prepare("UPDATE jobs SET status = 'failed', finished_at = ?, secret = NULL, prompt = NULL, result = ? WHERE id = ?").bind(now(), JSON.stringify({ summary: 'Runner restarted while this job was open; job closed so the SAP account is free. Start a new run to continue.' }), d.id).run())
-      await soft(event(c, d.id, 'error', `Runner "${r.name}" restarted and no longer holds this job. Job closed; start a new run (finished tasks are skipped).`))
+      await soft(event(c, d.id, 'error', `Runner "${r.name}" restarted and no longer holds this job. Job closed. Check SAP document status before choosing tasks for a new run.`))
     }
   }
   const skip = busy.length ? ` AND sap_user NOT IN (${busy.map(() => '?').join(',')})` : ''

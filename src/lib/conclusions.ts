@@ -47,10 +47,10 @@ const MIDDLE_BY_PACK: Record<string, string[]> = {
     'why cross-module master data alignment—spanning BP roles FLCU00/FLCU01, MM01 QM setup, QV51, and QP01—is essential for automated quality gates during inter-plant stock transfers.'
   ],
   it2406_07_pt1: [
-    'how receipt inspection workflows protect inventory integrity by quarantining incoming stock in quality inspection until measurements are recorded, defects are documented, and a formal Usage Decision is posted.',
-    'the operational discipline of SAP QM stock posting—ensuring that only valuated, accepted inspection lots transition into unrestricted-use stock while nonconformities remain auditable.',
-    'how combining inspection lot verification, quantitative/qualitative result recording, and Usage Decision authorization establishes clear accountability between Quality Inspectors and Quality Managers.',
-    'why systematic defect recording and controlled stock release directly reduce downstream production rework, customer returns, and inventory valuation discrepancies.'
+    'how the San Diego putaway and picking transfer orders connect warehouse execution to the preceding interplant stock transfer.',
+    'how the sales order, outbound delivery, and posted goods issue track fulfillment for the same customer order.',
+    'why billing and payment clearing must reference the correct delivery, accounting document, and open customer item.',
+    'how warehouse, sales, and financial accounting records trace the same transaction from receipt through customer payment.'
   ]
 }
 

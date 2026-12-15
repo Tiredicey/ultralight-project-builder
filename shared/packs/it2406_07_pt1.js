@@ -1,49 +1,60 @@
 export const PACK_META = {
-  id: 'it2406_07_pt1',
-  code: '07 PT 1',
-  title: 'QM Performance Task: Receipt Inspection, Defects & Stock Release',
-  shortTitle: 'QM Performance Task (07 PT1)',
-  module: 'QM / MM',
-  entry: 'flp',
-  screenshots: 3,
-  description: 'End-to-end QM receipt inspection case study: goods receipt lot generation, defect recording, usage decision, and unrestricted stock release.'
+  id: 'it2406_07_pt1', code: '07 PT 1',
+  title: 'SAP Quality Management Case Study Part II', shortTitle: 'QM Order-to-Cash',
+  module: 'QM / WM / SD / FI', entry: 'flp', screenshots: 3,
+  description: 'Continue after Lab 2 goods receipt: Tasks 11–21 cover putaway, sales, picking, goods issue, billing, and incoming payment.'
 }
 
-export const dataFor = (sfx) => ({
-  suffix: sfx,
-  sapUser: `LEARN-${sfx}`,
-  material: `ORWN1${sfx}`,
-  plant: 'DL00',
-  storLoc: 'FG00',
-  qty: '10'
+export const dataFor = (suffix) => ({
+  suffix, sapUser: `LEARN-${suffix}`, material: `ORWN1${suffix}`, customer: `Quality Bikes ${suffix}`,
+  plant: 'SD00', storLoc: 'FG00', warehouse: '100', qty: '10', reference: `PO-${suffix}`
 })
 
-const S = (o) => o
+const manual = (label, instruction, values) => ({ op: 'manual', label, instruction, values })
+const shot = (task, slug, caption) => ({ op: 'shot', name: `qm-pt1-t${task}-${slug}`, caption, label: caption })
+const task = (id, title, role, area, txn, app, steps) => ({
+  id, title, role, area, txn, shot: [17, 20, 21].includes(id),
+  steps: (d) => [{ op: 'fioriApp', app, label: `Open ${app}` }, ...steps(d)]
+})
+const warehouse = 'Warehouse Employee', issue = 'Goods Issue Clerk', ar = 'AR Accountant'
 
 export const TASKS = [
-  {
-    id: 1, title: 'Verify Receipt Inspection Lot', role: 'Quality Inspector', area: 'QM', txn: 'QA32', shot: true,
-    steps: (d) => [
-      S({ op: 'fioriApp', app: 'Manage Inspection Lots', label: 'Open Manage Inspection Lots' }),
-      S({ op: 'manual', label: 'Locate inspection lot', instruction: `Filter Material ${d.material} in Plant ${d.plant} and open the active inspection lot.`, values: { Material: d.material, Plant: d.plant } }),
-      S({ op: 'captureVar', varName: 'lotNumber', pattern: 'Inspection Lot\\s+(\\d{8,14})', optional: true, label: 'Capture Lot #' }),
-      S({ op: 'shot', name: 'qm-pt1-t1-lot', caption: `Task 1: Active Inspection Lot for ${d.material}` })
-    ]
-  },
-  {
-    id: 2, title: 'Record Inspection Results & Defects', role: 'Quality Inspector', area: 'QM', txn: 'QE51N', shot: true,
-    steps: (d) => [
-      S({ op: 'fioriApp', app: 'Record Inspection Results', label: 'Open Record Inspection Results' }),
-      S({ op: 'manual', label: 'Record results & defect notes', instruction: `Open Lot {lotNumber}, enter inspection measurements/codes, record any nonconforming items, and valuate.`, values: { Lot: '{lotNumber}', Material: d.material } }),
-      S({ op: 'shot', name: 'qm-pt1-t2-results', caption: `Task 2: Recorded Inspection Results & Valuation for ${d.material}` })
-    ]
-  },
-  {
-    id: 3, title: 'Usage Decision & Stock Posting', role: 'Quality Manager', area: 'QM', txn: 'QA11', shot: true,
-    steps: (d) => [
-      S({ op: 'fioriApp', app: 'Manage Usage Decision', label: 'Open Manage Usage Decision' }),
-      S({ op: 'manual', label: 'Post Usage Decision & Release Stock', instruction: `Open Lot {lotNumber}, record Usage Decision (Accept / Unrestricted-Use Stock), verify stock posting tab, and Save.`, values: { Lot: '{lotNumber}', 'Stock Posting': 'Unrestricted Use' } }),
-      S({ op: 'shot', name: 'qm-pt1-t3-ud', caption: `Task 3: Usage Decision & Stock Release for ${d.material}` })
-    ]
-  }
+  task(11, 'Create putaway transfer order', warehouse, 'WM', 'LB11', 'Display Transfer Requirement – List for Material', (d) => [
+    manual('Create putaway transfer order for the existing receipt', 'Verify Lab 2 movement 101 was posted first. Select only the transfer requirement linked to that purchase order receipt. If a TO already exists, record it rather than creating another. Prepare for putaway, press Enter to copy destination target quantity, then enter type and section and save. Record the putaway TO number.', { Warehouse: d.warehouse, Material: d.material, Plant: d.plant, 'Storage Location': d.storLoc, Type: '002', Section: '001' })
+  ]),
+  task(12, 'Confirm putaway transfer order', 'Warehouse Supervisor', 'WM', 'LT12', 'Confirm Transfer Order', (d) => [
+    manual('Confirm the Task 11 order', 'Enter the recorded putaway TO number and warehouse; review the material and quantity. Post only if the order is not yet confirmed.', { Warehouse: d.warehouse })
+  ]),
+  task(13, 'Create sales order', 'Sales Representative US West', 'SD', 'VA01', 'Manage Sales Orders – Version 2', (d) => [
+    manual('Create or identify the sales order', 'Search the exact customer reference and customer before creating. Resolve the business partner number using SAP value help. Enter matching sold-to and ship-to parties. Save and record the sales order number after validating the item and requested date.', { Type: 'OR', 'Sales Organization': 'UW00', 'Distribution Channel': 'WH', Division: 'BI', Customer: d.customer, Reference: d.reference, 'Requested Date': '{TODAY}', Product: d.material, Quantity: d.qty })
+  ]),
+  task(14, 'Create outbound delivery', issue, 'SD', 'VL01N', 'Create Outbound Deliveries From Sales Orders', (d) => [
+    manual('Create the delivery for the Task 13 sales order', 'Check the order document flow first and reuse an existing outbound delivery. In Fiori filter by ship-to and shipping point, clear planned creation date, and select only your order. In WebGUI use the exact sales order as the reference. Record the delivery number.', { Customer: d.customer, 'Shipping Point': d.plant })
+  ]),
+  task(15, 'Set outbound delivery picking location', issue, 'SD', 'VL02N', 'Change Outbound Delivery', (d) => [
+    manual('Update the delivery picking location', 'Open the Task 14 delivery and set the picking storage location for your item if it is not already set. Save and retain the delivery number.', { 'Storage Location': d.storLoc, Product: d.material })
+  ]),
+  task(16, 'Create outbound picking transfer order', issue, 'WM', 'LT03', 'Create Transfer Order – Outbound Delivery', (d) => [
+    manual('Create the picking TO for the existing delivery', 'Check for an existing picking TO. Use the Task 14 delivery, then activate the item, choose system-guided processing, adopt picking into the delivery, and post once. Record the picking TO number.', { Warehouse: d.warehouse, Plant: d.plant, 'Activate Item': 'Checked', Processing: 'System-Guided', 'Adopt Pick Quantity': '1' })
+  ]),
+  task(17, 'Confirm outbound picking transfer order', issue, 'WM', 'LT12', 'Confirm Transfer Order', (d) => [
+    manual('Display confirmation data before posting', 'Open the Task 16 picking TO (not the Task 11 putaway TO). Select Pick + Transfer, press Enter, and leave confirmation data visible for capture.', { Warehouse: d.warehouse, Confirmation: 'Pick + Transfer' }),
+    shot(17, 'confirmation', 'Task 17 — Picking transfer order confirmation data'),
+    manual('Confirm the reviewed picking TO', 'After capture, confirm only if the TO has not already been confirmed.')
+  ]),
+  task(18, 'Post outbound goods issue', issue, 'SD', 'VL02N', 'Manage Outbound Deliveries', (d) => [
+    manual('Post customer shipment once', 'Open the exact delivery and confirm the picking TO is complete. Check document flow for existing goods issue. If none exists, use today as the actual goods issue date and post.', { Customer: d.customer, 'Goods Issue Date': '{TODAY}' })
+  ]),
+  task(19, 'Create billing document', ar, 'SD', 'VF01', 'Create Billing Documents', (d) => [
+    manual('Create billing for the shipped delivery', 'Check the delivery document flow for existing billing. Search the customer and select only the document linked to the shipped sales order. In WebGUI use the delivery reference. Save and record the billing number.', { Customer: d.customer })
+  ]),
+  task(20, 'Post billing document', ar, 'FI', 'VF02', 'Manage Billing Documents', (d) => [
+    manual('Post the exact invoice and verify status', 'Find the Task 19 billing number. Post only if To Be Posted; otherwise display the already-posted document. Verify Completed in Fiori or the linked accounting document in WebGUI before capture.', { Search: `${d.customer}*` }),
+    shot(20, 'billing-posted', 'Task 20 — Posted billing document')
+  ]),
+  task(21, 'Clear invoice with incoming payment', ar, 'FI', 'F-28', 'Post Incoming Payments', (d) => [
+    manual('Prepare payment clearing without posting yet', 'Verify the actual open invoice and amount before entering anything. Select only the open item for the posted invoice. Verify that the balance is zero and leave the clearing screen visible. If the item is already cleared, display it; do not pay again.', { 'Company Code': 'US00', 'Posting Date': '{TODAY}', 'Journal Entry Date': '{TODAY}', Period: '{MONTH}', 'Journal Entry Type': 'DZ', 'Expected Amount': '25000 USD', 'Bank G/L': '1810000', Customer: d.customer }),
+    shot(21, 'payment-clearing', 'Task 21 — Invoice selected for clearing and zero balance'),
+    manual('Post and verify the payment after capture', 'Post once and verify the assigned accounting document and cleared invoice. Do not post if there is any remaining difference or a different invoice is selected.')
+  ])
 ]

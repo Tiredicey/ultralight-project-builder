@@ -65,6 +65,7 @@ class Job {
   constructor(job, plan, browser) {
     this.job = job; this.plan = plan; this.browser = browser
     this.readOnly = ['observe', 'validate'].includes(job.mode)
+    this.qmWorkflow = ['it2406_07_lab2', 'it2406_07_pt1'].includes(job.packId)
     this.unattended = this.readOnly || (job.mode === 'auto' && job.packId === 'it2406_07_lab1')
     this.steps = plan.steps; this.idx = 0; this.status = 'running'; this.prompt = null
     this.events = []; this.paused = false
@@ -85,7 +86,7 @@ class Job {
   async start() {
     this.context = await this.browser.newContext({ viewport: VIEW, deviceScaleFactor: 1, locale: 'en-US', ignoreHTTPSErrors: false })
     this.page = await this.context.newPage()
-    this.page.on('dialog', (d) => (this.readOnly || this.job.packId === 'it2406_07_lab1' ? d.dismiss() : d.accept()).catch(() => {}))
+    this.page.on('dialog', (d) => (this.readOnly || this.qmWorkflow || this.job.packId === 'it2406_07_lab1' ? d.dismiss() : d.accept()).catch(() => {}))
     this.rctx.page = this.page
     this.alive = true
     this.syncLoop = this.loopSync()
@@ -125,6 +126,10 @@ class Job {
           if ((rc.notes.length || moved) && back != null && back < this.idx) {
             this.ev('info', `Screen changed while paused; reopening ${proj} from step ${this.steps[back].key} before continuing`, s.key)
             this.results.ok = Math.max(0, this.results.ok - (this.idx - back)); this.idx = back; s = this.steps[back]
+          } else if (rc.notes.length && this.qmWorkflow && !['txn', 'fioriApp'].includes(s.op)) {
+            this.results.failed++
+            this.ev('error', 'SAP session recovered after a handoff. Verify document status before resuming; no entry screen will be captured as evidence and no posting will be replayed.', s.key)
+            break
           } else if (rc.notes.length && this.screen && !['txn', 'fioriApp'].includes(s.op)) {
             const reopened = await this.exec(this.screen)
             if (!reopened.ok) throw new Error(reopened.reason)
@@ -142,7 +147,9 @@ class Job {
         else if (out.soft) { this.results.failed++; this.ev('error', out.reason, s.key); this.idx++ }
         else {
           const tries = (this.autoTries[s.key] || 0)
-          if (tries < 3) {
+          const retryEntry = ['txn', 'fioriApp'].includes(s.op)
+          if (tries < 3 && (!this.qmWorkflow || retryEntry)) {
+            if (this.qmWorkflow) await sleep(1500 * (tries + 1))
             const rc = await recoverSession(this.page, { ...this.ctx, password: this.secret }).catch(() => ({ ok: false, notes: [] }))
             const again = rc.notes.length > 0 || tries === 0 || RETRYABLE.test(out.reason || '')
             if (again && rc.ok !== false) {
@@ -164,7 +171,7 @@ class Job {
             while (this.idx < this.steps.length && this.steps[this.idx].task === s.task) { this.idx++; this.results.skipped++ }
             continue
           }
-          const d = await this.handoff({ title: `Step ${s.key} needs you`, instruction: `${s.label}. Automation could not finish this. Fix it on the canvas and press Done, or retry.`, error: out.reason, values: s.values || valuesOf(s, this.ctx.vars) }, s.key)
+          const d = await this.handoff({ title: `Step ${s.key} needs you`, instruction: this.qmWorkflow && !retryEntry ? `${s.label || s.caption}. Check the exact SAP document before continuing. Do not repost an action with an unknown outcome.` : `${s.label}. Automation could not finish this. Fix it on the canvas and press Done, or retry.`, error: out.reason, values: s.values || valuesOf(s, this.ctx.vars) }, s.key)
           if (d === 'retry') continue
           if (d === 'skip') { this.results.skipped++; this.idx++; continue }
           this.results.manual++; this.ev('warn', 'Marked done by operator, not verified by automation', s.key, { statusbar: await statusbar(this.page) }); this.idx++

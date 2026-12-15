@@ -13,6 +13,12 @@ The site streams the real SAP screen to a live canvas, overlays the captured DOM
 
 Pack metadata is served at `GET /api/pack?packId=it2406_07_lab2`. The existing D1 job and evidence records are reused; no storage or schema changes are needed. Lab 2 posting and result entry are operator-guided, not automated. Full completion must be verified in SAP; the release does not automatically repair an unreleased inspection lot or post replacement documents.
 
+## 07 PT 1 — SAP Quality Management Part II
+
+Select **07 PT 1** on Launch after the Lab 2 receipt is confirmed. The pack follows the handout’s Tasks 11–21, from receiving putaway through invoice clearing. It uses the existing job and evidence storage; no schema migration is required. The pack endpoint is `/api/pack?packId=it2406_07_pt1`. Use the job Word report for screenshots of Tasks 17, 20, and 21. Validate checks app entry only.
+
+Runner 1.3.6 retries QM screen entry with backoff but does not automatically replay unsuccessful non-navigation steps or continue a handoff on a recovered blank SAP screen. Both Assist and Autopilot retain operator handoffs for posting and data entry; fully unattended posting and restart-resume reconciliation are not implemented. On SAP document locks, close the session holding the document or ask the SAP administrator to confirm and clear a stale lock; check the original documents before restarting. The production target is `https://ultralight-project-builder.pages.dev/`. Publishing the code requires a separate Cloudflare Pages deployment.
+
 ## Architecture
 
 | Part | Where it runs | Role |

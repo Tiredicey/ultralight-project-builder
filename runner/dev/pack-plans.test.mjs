@@ -8,10 +8,11 @@ const lab = 'it2406_07_lab1'
 test('all six packs have explicit read-only plans and honor task selection', () => {
   assert.equal(PACK_LIST.length, 6)
   for (const pack of PACK_LIST) {
-    const plan = validatePlan(user, [2], pack.id)
+    const selected = pack.id === 'it2406_07_pt1' ? 11 : 2
+    const plan = validatePlan(user, [selected], pack.id)
     assert.equal(plan.readOnly, true)
     assert.equal(plan.entry, pack.entry || 'webgui')
-    assert(plan.steps.every((s) => s.task === 2))
+    assert(plan.steps.every((s) => s.task === selected))
     if (pack.id !== lab) assert(plan.steps.every((s) => ['validate', 'fioriApp', 'txn', 'shot'].includes(s.op)))
     if (pack.id === 'it2406_06_pt1') assert.equal(plan.steps.length, 0)
     else assert(plan.steps.length > 0)
@@ -42,4 +43,14 @@ test('QM Lab 2 can resume from Task 8 without replaying earlier SAP postings', (
   assert.equal(resume.tasks[2].steps[1].values['Mov Type'], '101')
   assert(full.steps.filter((s) => s.op === 'manual').some((s) => s.values?.['Material search'] === 'ORWN1653*'))
   assert(validatePlan(user, [], qm).steps.filter((s) => s.op === 'shot').every((s) => s.name.startsWith('v-entry-')))
+})
+
+test('Part II matches Tasks 11–21 and captures the three required screens', () => {
+  const id = 'it2406_07_pt1'
+  const assist = planFor(user, [], id, 'assist')
+  assert.deepEqual(assist.tasks.map(t => t.id), Array.from({length: 11}, (_, i) => 11 + i))
+  assert.deepEqual(assist.steps.filter(s => s.op === 'shot').map(s => s.task), [17, 20, 21])
+  assert.deepEqual(assist.tasks.at(-1).steps.map(s => s.op), ['fioriApp', 'manual', 'shot', 'manual'])
+  assert(validatePlan(user, [], id).steps.every(s => s.op === 'fioriApp' || s.name?.startsWith('v-entry-')))
+  assert.equal(assist.data.reference, 'PO-653')
 })
