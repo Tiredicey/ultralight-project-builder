@@ -315,8 +315,13 @@ async function viewLaunch() {
     e.preventDefault()
     sync()
     if (!S.selTasks.size) throw new Error('Pick at least one task')
-    const r = await http('/jobs', { method: 'POST', body: { packId: S.packId, sapUser: S.selAccount, tasks: [...S.selTasks].sort((a, b) => a - b), mode: S.mode, password: $('#pw').value || undefined } }).catch((err) => { if (err.data?.jobId) { go('canvas', err.data.jobId); return null } throw err })
-    if (r) { toast(r.warning || `Run #${r.id} queued`, !!r.warning); go('canvas', r.id) }
+    const submit = e.currentTarget.querySelector('button[type=submit]')
+    if (submit.disabled) return
+    submit.disabled = true
+    try {
+      const r = await http('/jobs', { method: 'POST', body: { packId: S.packId, sapUser: S.selAccount, tasks: [...S.selTasks].sort((a, b) => a - b), mode: S.mode, password: $('#pw').value || undefined } }).catch((err) => { if (err.data?.jobId) { go('canvas', err.data.jobId); return null } throw err })
+      if (r) { toast(r.warning || `Run #${r.id} queued`, !!r.warning); go('canvas', r.id) }
+    } finally { submit.disabled = false }
   }))
 }
 
@@ -538,11 +543,12 @@ function paintJob() {
       <div class="row" style="justify-content:space-between"><h3>${esc(p.title || 'Your turn')}</h3><span class="pill warn">${esc(p.stepKey || '')}</span></div>
       <p class="small">${esc(p.instruction || p.reason || '')}</p>
       ${p.error ? `<p class="small" style="color:var(--err)">${esc(p.error)}</p>` : ''}
-      <div class="row">${p.manual ? '' : '<button class="btn primary sm" id="pRetry">Retry automation</button>'}<button class="btn ${p.manual ? 'primary ' : ''}sm" id="pContinue">I did it, continue</button><button class="btn sm" id="pSkip">Skip</button></div>
+      <div class="row">${p.manual ? '' : '<button class="btn primary sm" id="pRetry">Retry automation</button>'}<button class="btn ${p.manual ? 'primary ' : ''}sm" id="pContinue">I did it, continue</button>${p.required ? '' : '<button class="btn sm" id="pSkip">Skip</button>'}</div>
       ${nVals ? `<details ${nVals <= 4 ? 'open' : ''}><summary class="small">Values to type (${nVals})</summary><dl>${Object.entries(p.values).map(([k, val]) => `<dt>${esc(k)}</dt><dd>${esc(val)}</dd><button class="btn sm" data-copy="${esc(val)}" type="button">Copy</button>`).join('')}</dl></details>` : ''}
     </div>` : ''
     pEl.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => { navigator.clipboard?.writeText(b.dataset.copy); send({ type: 'type', text: b.dataset.copy }); toast('Typed into the focused SAP field') }))
-    if ($('#pContinue')) { $('#pContinue').onclick = () => send({ type: 'continue' }); $('#pSkip').onclick = () => send({ type: 'skip' }) }
+    if ($('#pContinue')) $('#pContinue').onclick = () => send({ type: 'continue' })
+    if ($('#pSkip')) $('#pSkip').onclick = () => send({ type: 'skip' })
     if ($('#pRetry')) $('#pRetry').onclick = () => { send({ type: 'retry' }); toast('Retrying automatically') }
   }
   const pause = $('#ctl [data-c="pause"]'), resume = $('#ctl [data-c="resume"]')

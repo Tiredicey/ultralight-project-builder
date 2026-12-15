@@ -138,6 +138,11 @@ class Job {
         const out = await this.exec(s).catch((e) => ({ ok: false, reason: e.message }))
         if (this.aborted) break
         if (out.redo) continue
+        if (out.blocked) {
+          this.results.failed++
+          this.ev('error', out.reason, s.key)
+          break
+        }
         if (out.ok) {
           if (out.manual) this.results.manual++; else this.results.ok++
           this.ev(out.warn ? 'warn' : 'ok', out.note || s.label || s.op, s.key, { statusbar: out.statusbar, readback: out.readback }); this.idx++
@@ -171,7 +176,7 @@ class Job {
             while (this.idx < this.steps.length && this.steps[this.idx].task === s.task) { this.idx++; this.results.skipped++ }
             continue
           }
-          const d = await this.handoff({ title: `Step ${s.key} needs you`, instruction: this.qmWorkflow && !retryEntry ? `${s.label || s.caption}. Check the exact SAP document before continuing. Do not repost an action with an unknown outcome.` : `${s.label}. Automation could not finish this. Fix it on the canvas and press Done, or retry.`, error: out.reason, values: s.values || valuesOf(s, this.ctx.vars) }, s.key)
+          const d = await this.handoff({ title: `Step ${s.key} needs you`, required: this.qmWorkflow, instruction: this.qmWorkflow && !retryEntry ? `${s.label || s.caption}. Check the exact SAP document before continuing. Do not repost an action with an unknown outcome.` : `${s.label}. Automation could not finish this. Fix it on the canvas and press Done, or retry.`, error: out.reason, values: s.values || valuesOf(s, this.ctx.vars) }, s.key)
           if (d === 'retry') continue
           if (d === 'skip') { this.results.skipped++; this.idx++; continue }
           this.results.manual++; this.ev('warn', 'Marked done by operator, not verified by automation', s.key, { statusbar: await statusbar(this.page) }); this.idx++
@@ -199,8 +204,9 @@ class Job {
 
   async flush(status, extra = {}) {
     if (status) this.status = status
+    if (extra.result) this.finalResult = extra.result
     while (this.flushing) await this.flushing.catch(() => {})
-    this.flushing = this.flushNow(extra)
+    this.flushing = this.flushNow({ ...extra, ...(this.finalResult ? { result: this.finalResult } : {}) })
     try { return await this.flushing } finally { this.flushing = null }
   }
 
@@ -266,7 +272,7 @@ class Job {
       else if (c.type === 'resume') { this.paused = false; this.ev('info', 'Resumed') }
       else if (c.type === 'step') { this.paused = false; this.stepOnce = true }
       else if (c.type === 'abort') { this.aborted = true; this.decide('abort'); this.ev('warn', 'Aborted by operator') }
-      else if (['continue', 'retry', 'skip'].includes(c.type)) { if (this.prompt) { if (!(c.type === 'retry' && this.prompt.manual)) this.decide(c.type) } else if (c.type === 'skip') { this.idx = Math.min(this.idx + 1, this.steps.length); this.ev('warn', 'Step skipped by operator') } else this.paused = false }
+      else if (['continue', 'retry', 'skip'].includes(c.type)) { if (this.prompt) { if (!(c.type === 'retry' && this.prompt.manual) && !(c.type === 'skip' && this.prompt.required)) this.decide(c.type) } else if (c.type === 'skip' && this.qmWorkflow) return; else if (c.type === 'skip') { this.idx = Math.min(this.idx + 1, this.steps.length); this.ev('warn', 'Step skipped by operator') } else this.paused = false }
       else if (c.type === 'capture') await this.evidence(`manual-${Date.now()}`, 'Manual capture from the canvas', null)
     } catch (e) { this.ev('warn', `Command ${c.type} failed: ${e.message}`) }
   }
@@ -332,9 +338,24 @@ class Job {
       return { ok: false, soft: true, reason: `${s.label || s.op} blocked in read-only mode` }
     }
     if (s.op === 'validate') return this.validateTask(s)
+    if (s.op === 'qmTransferLookup') {
+      if (this.job.packId !== 'it2406_07_pt1' || this.screen?.code !== 'LB11' || s.task !== 11) return { ok: false, reason: 'Verified LB11 entry is required before warehouse lookup' }
+      if (!(await p.title()).includes('Display Transfer Requirement: List for Material')) return { ok: false, reason: 'The SAP warehouse lookup screen changed' }
+      for (const [label, value] of [['Warehouse Number / Warehouse Complex', d.warehouse], ['Material Number', d.material], ['Plant', d.plant], ['Storage Location', d.storLoc]]) {
+        const field = p.locator(`input[title=${JSON.stringify(label)}]:visible`)
+        await field.fill(value, { timeout: 15000 })
+        if (await field.inputValue() !== value) return { ok: false, reason: `SAP lookup field did not retain ${label}` }
+      }
+      await p.keyboard.press('Enter')
+      await settle(p, 1200)
+      const message = await statusbar(p)
+      if (/no data available/i.test(message)) return { ok: false, blocked: true, reason: 'No matching warehouse transfer requirement. Verify movement 101 on the original stock transport order before attempting putaway.' }
+      if (!(await p.title()).includes('Transfer Requirements for Material')) return { ok: false, reason: message || 'SAP did not open the transfer requirement list' }
+      return this.verify('Opened transfer requirement list; verify the receipt reference before creating the transfer order')
+    }
     if (s.op === 'manual') {
       if (s.optional && this.job.mode === 'auto') return { skipped: true, reason: `${s.label} is optional` }
-      const dcs = await this.handoff({ title: s.label, manual: true, instruction: sub(s.instruction || ''), values: s.values ? Object.fromEntries(Object.entries(s.values).map(([k, v]) => [k, sub(v)])) : undefined }, s.key)
+      const dcs = await this.handoff({ title: s.label, manual: true, required: this.qmWorkflow && !s.optional, instruction: sub(s.instruction || ''), values: s.values ? Object.fromEntries(Object.entries(s.values).map(([k, v]) => [k, sub(v)])) : undefined }, s.key)
       if (dcs === 'skip') return { skipped: true, reason: s.label }
       return { ok: true, warn: true, manual: true, note: `${s.label}: done by operator`, statusbar: await statusbar(p) }
     }

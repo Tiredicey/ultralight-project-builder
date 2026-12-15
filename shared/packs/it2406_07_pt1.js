@@ -14,12 +14,13 @@ const manual = (label, instruction, values) => ({ op: 'manual', label, instructi
 const shot = (task, slug, caption) => ({ op: 'shot', name: `qm-pt1-t${task}-${slug}`, caption, label: caption })
 const task = (id, title, role, area, txn, app, steps) => ({
   id, title, role, area, txn, shot: [17, 20, 21].includes(id),
-  steps: (d) => [{ op: 'fioriApp', app, label: `Open ${app}` }, ...steps(d)]
+  steps: (d) => [id === 11 ? { op: 'txn', code: txn, label: `Open ${app} (WebGUI)` } : { op: 'fioriApp', app, label: `Open ${app}` }, ...steps(d)]
 })
 const warehouse = 'Warehouse Employee', issue = 'Goods Issue Clerk', ar = 'AR Accountant'
 
 export const TASKS = [
   task(11, 'Create putaway transfer order', warehouse, 'WM', 'LB11', 'Display Transfer Requirement – List for Material', (d) => [
+    { op: 'qmTransferLookup', label: 'Look up the exact material in warehouse 100' },
     manual('Create putaway transfer order for the existing receipt', 'Verify Lab 2 movement 101 was posted first. Select only the transfer requirement linked to that purchase order receipt. If a TO already exists, record it rather than creating another. Prepare for putaway, press Enter to copy destination target quantity, then enter type and section and save. Record the putaway TO number.', { Warehouse: d.warehouse, Material: d.material, Plant: d.plant, 'Storage Location': d.storLoc, Type: '002', Section: '001' })
   ]),
   task(12, 'Confirm putaway transfer order', 'Warehouse Supervisor', 'WM', 'LT12', 'Confirm Transfer Order', (d) => [
