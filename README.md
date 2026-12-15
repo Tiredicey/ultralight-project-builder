@@ -19,6 +19,8 @@ Select **07 PT 1** on Launch after the Lab 2 receipt is confirmed. The pack foll
 
 Runner 1.3.6 retries QM screen entry with backoff but does not automatically replay unsuccessful non-navigation steps or continue a handoff on a recovered blank SAP screen. Both Assist and Autopilot retain operator handoffs for posting and data entry; fully unattended posting and restart-resume reconciliation are not implemented. On SAP document locks, close the session holding the document or ask the SAP administrator to confirm and clear a stale lock; check the original documents before restarting. The production target is `https://ultralight-project-builder.pages.dev/`. Publishing the code requires a separate Cloudflare Pages deployment.
 
+Runner 1.3.8 pauses at a recovery checkpoint after a lost SAP session instead of ending a guided QM run. If Task 11 lookup cannot proceed, confirm the original receipt and retry the read-only lookup. If required screenshot storage fails, restore the exact evidence screen and retry before posting; a missing diagnostic DOM snapshot does not invalidate a stored image. These checkpoints hold the live job; they do not recover an interrupted VM process or validate that a screenshot meets the grading rubric.
+
 Runner 1.3.7 fills and runs the Task 11 LB11 lookup for the selected account’s material in Assist and Autopilot. The lookup does not make SAP postings. Required QM handoffs cannot be skipped, and final job results are retained for reporting retries. Existing Task 8 results should be closed in WebGUI before QA11, not force-completed in the usage-decision screen.
 
 ## Architecture

@@ -55,4 +55,24 @@ test('Part II matches Tasks 11–21 and captures the three required screens', ()
   assert.deepEqual(assist.tasks[0].steps.map(s => s.op), ['txn', 'qmTransferLookup', 'manual'])
   assert.equal(assist.tasks[0].steps[0].code, 'LB11')
   assert.equal(assist.data.reference, 'PO-653')
+  const auto = planFor('LEARN-613', [], id, 'auto')
+  assert.equal(auto.data.material, 'ORWN1613')
+  assert.equal(auto.data.reference, 'PO-613')
+  assert.deepEqual(auto.steps.filter(s => s.op === 'shot').map(s => s.task), [17, 20, 21])
+})
+
+test('required QM retry-only checkpoints cannot be acknowledged or skipped', async () => {
+  const { Job } = await import('../src/index.mjs')
+  for (const mode of ['assist', 'auto']) {
+    const plan = planFor(user, [11], 'it2406_07_pt1', mode)
+    const job = new Job({ sapUser: user, packId: 'it2406_07_pt1', mode }, plan)
+    job.prompt = { required: true, retryOnly: true }
+    let decision
+    job.resolver = (value) => { decision = value }
+    await job.onCommand({ type: 'continue' })
+    await job.onCommand({ type: 'skip' })
+    assert.equal(decision, undefined)
+    await job.onCommand({ type: 'retry' })
+    assert.equal(decision, 'retry')
+  }
 })

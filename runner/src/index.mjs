@@ -1,6 +1,6 @@
 import { chromium } from 'playwright'
 import { createHash } from 'node:crypto'
-import { VIEW, webgui, fioriUrl, settle, captureDom, statusbar, popupText, login, gotoTxn, openFioriApp, captureVar, findByLabel, typeInto, clickButton, clickTab, selectNode, grids, resolveColumns, writeCell, readCell, clickMenu, handlePopups, clickTitle, selectTreeObject, expandProjectTree, treeRows, openProjectFromWorklist, clearOwnLocks, waitPopup, popupInput, recoverSession, projectBuilderWelcome, openProject } from './sap.mjs'
+import { VIEW, webgui, fioriUrl, settle, isLoginPage, captureDom, statusbar, popupText, login, gotoTxn, openFioriApp, captureVar, findByLabel, typeInto, clickButton, clickTab, selectNode, grids, resolveColumns, writeCell, readCell, clickMenu, handlePopups, clickTitle, selectTreeObject, expandProjectTree, treeRows, openProjectFromWorklist, clearOwnLocks, waitPopup, popupInput, recoverSession, projectBuilderWelcome, openProject } from './sap.mjs'
 import { RECIPES, saveProject } from './recipes.mjs'
 import { Checker } from './checks.mjs'
 import { loadEnv, localAccounts } from './env.mjs'
@@ -27,8 +27,6 @@ const LOCAL = localAccounts()
 const FIT_JOBS = Math.max(1, Math.floor((totalmem() / 1048576 - 500) / 450))
 const MAX_JOBS = Math.max(1, Math.min(8, /^\d+$/.test(process.env.MAX_JOBS || '') ? Number(process.env.MAX_JOBS) : FIT_JOBS))
 const ONLY = (process.env.ONLY_ACCOUNTS || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean)
-if (!CONTROL || !TOKEN) { process.stderr.write('Set CONTROL_URL and RUNNER_TOKEN in runner/.env\n'); process.exit(1) }
-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const log = (...a) => process.stdout.write(`[${new Date().toISOString().slice(11, 19)}] ${a.join(' ')}\n`)
 
@@ -61,7 +59,7 @@ const isErr = async (page) => page.evaluate(() => !!document.querySelector('[cla
 const EVENT_CAP = 600
 const RETRYABLE = /Read-back differs|missing after Enter|already exists$|No free row for|Create button not found|Create > Project menu item not found|Project definition fields not found|Tree object .* not found|Clicked tree row but header|not open, title|Internal processing grid not found|Button .* not found|Fiori app .* not found|not in DOM|Target (page|closed)|Execution context was destroyed|Timeout \d+ms/i
 
-class Job {
+export class Job {
   constructor(job, plan, browser) {
     this.job = job; this.plan = plan; this.browser = browser
     this.readOnly = ['observe', 'validate'].includes(job.mode)
@@ -117,7 +115,16 @@ class Job {
         let s = this.steps[this.idx]
         if (this.waited) {
           this.waited = false
-          const rc = await recoverSession(this.page, { ...this.ctx, password: this.secret })
+          const rc = await recoverSession(this.page, { ...this.ctx, password: this.secret }).catch((e) => ({ ok: false, reason: e.message, notes: [] }))
+          if (this.qmWorkflow && (!rc.ok || (rc.notes.length && !['txn', 'fioriApp'].includes(s.op)))) {
+            const capture = s.op === 'shot'
+            const d = await this.handoff({ title: 'Restore the SAP checkpoint', manual: true, required: true,
+              instruction: capture ? `Log in if needed and reopen the exact screen for “${s.caption}”. Confirm only while that evidence is visible. Do not repeat any posting to recreate a screenshot.` : 'Log in if needed and check the exact SAP document or its history. Reopen the screen required by the current step before continuing. Do not repeat a Save or Post with an unknown outcome.',
+              error: rc.reason || rc.notes.join('. ') }, s.key)
+            if (d === 'abort') break
+            await settle(this.page, 700)
+            continue
+          }
           if (!rc.ok) throw new Error(rc.reason)
           const back = this.reopenFor(s)
           const proj = back != null ? this.steps[back].project : null
@@ -126,10 +133,6 @@ class Job {
           if ((rc.notes.length || moved) && back != null && back < this.idx) {
             this.ev('info', `Screen changed while paused; reopening ${proj} from step ${this.steps[back].key} before continuing`, s.key)
             this.results.ok = Math.max(0, this.results.ok - (this.idx - back)); this.idx = back; s = this.steps[back]
-          } else if (rc.notes.length && this.qmWorkflow && !['txn', 'fioriApp'].includes(s.op)) {
-            this.results.failed++
-            this.ev('error', 'SAP session recovered after a handoff. Verify document status before resuming; no entry screen will be captured as evidence and no posting will be replayed.', s.key)
-            break
           } else if (rc.notes.length && this.screen && !['txn', 'fioriApp'].includes(s.op)) {
             const reopened = await this.exec(this.screen)
             if (!reopened.ok) throw new Error(reopened.reason)
@@ -138,6 +141,20 @@ class Job {
         const out = await this.exec(s).catch((e) => ({ ok: false, reason: e.message }))
         if (this.aborted) break
         if (out.redo) continue
+        if (this.qmWorkflow && (s.op === 'qmTransferLookup' || (s.op === 'shot' && !this.readOnly)) && !out.ok) {
+          const lookup = s.op === 'qmTransferLookup'
+          this.ev('warn', out.reason, s.key)
+          const d = await this.handoff({ title: lookup ? 'Check the warehouse prerequisite' : 'Required screenshot not saved', required: true, retryOnly: true,
+            instruction: lookup ? 'Check the original goods receipt and warehouse document history. If the receipt is missing, finish Task 10 first. If putaway already exists, do not recreate it; restart from the next verified task. Retry lookup when the receipt is ready.' : `Keep or restore the exact screen for “${s.caption}”, then retry capture. Do not post while required evidence is still pending.`, error: out.reason }, s.key)
+          if (d === 'abort') break
+          if (lookup) {
+            const entry = this.steps[this.idx - 1]
+            if (entry?.code !== 'LB11' || entry.task !== s.task) throw new Error('Expected LB11 before the warehouse lookup')
+            this.results.ok = Math.max(0, this.results.ok - 1)
+            this.idx--
+          }
+          continue
+        }
         if (out.blocked) {
           this.results.failed++
           this.ev('error', out.reason, s.key)
@@ -272,7 +289,7 @@ class Job {
       else if (c.type === 'resume') { this.paused = false; this.ev('info', 'Resumed') }
       else if (c.type === 'step') { this.paused = false; this.stepOnce = true }
       else if (c.type === 'abort') { this.aborted = true; this.decide('abort'); this.ev('warn', 'Aborted by operator') }
-      else if (['continue', 'retry', 'skip'].includes(c.type)) { if (this.prompt) { if (!(c.type === 'retry' && this.prompt.manual) && !(c.type === 'skip' && this.prompt.required)) this.decide(c.type) } else if (c.type === 'skip' && this.qmWorkflow) return; else if (c.type === 'skip') { this.idx = Math.min(this.idx + 1, this.steps.length); this.ev('warn', 'Step skipped by operator') } else this.paused = false }
+      else if (['continue', 'retry', 'skip'].includes(c.type)) { if (this.prompt) { if (!(c.type === 'retry' && this.prompt.manual) && !(c.type === 'skip' && this.prompt.required) && !(c.type === 'continue' && this.prompt.retryOnly)) this.decide(c.type) } else if (c.type === 'skip' && this.qmWorkflow) return; else if (c.type === 'skip') { this.idx = Math.min(this.idx + 1, this.steps.length); this.ev('warn', 'Step skipped by operator') } else this.paused = false }
       else if (c.type === 'capture') await this.evidence(`manual-${Date.now()}`, 'Manual capture from the canvas', null)
     } catch (e) { this.ev('warn', `Command ${c.type} failed: ${e.message}`) }
   }
@@ -315,11 +332,16 @@ class Job {
 
   async evidence(name, caption, task) {
     const buf = await this.snap(82)
-    await call(`/jobs/${this.job.id}/evidence`, { name, caption, task, kind: 'screenshot', mime: 'image/jpeg', body: buf.toString('base64') })
+    const stored = await call(`/jobs/${this.job.id}/evidence`, { name, caption, task, kind: 'screenshot', mime: 'image/jpeg', body: buf.toString('base64') })
+    if (!stored.id) throw new Error('Control site did not confirm that the screenshot was stored')
+    try { await this.evidenceDom(name, task) } catch (e) { this.ev('warn', `Screenshot stored; diagnostic DOM was not saved: ${e.message}`) }
+    this.ev('ok', `Evidence captured: ${caption}`, null)
+  }
+
+  async evidenceDom(name, task) {
     const dom = await captureDom(this.page)
     const sb = await statusbar(this.page)
     await call(`/jobs/${this.job.id}/evidence`, { name: `${name}-dom`, caption: `DOM capture: ${dom.els.length} elements, status "${sb}"`, task, kind: 'dom', mime: 'application/json', body: JSON.stringify({ url: this.page.url(), title: dom.title, statusbar: sb, elements: dom.els, grids: await grids(this.page).then((g) => g.slice(0, 3).map(({ id, rows, cols, colHdr, cells }) => ({ id, rows, cols, colHdr, cells: Object.fromEntries(Object.entries(cells).map(([k, v]) => [k, v.v])) }))).catch(() => []) }) })
-    this.ev('ok', `Evidence captured: ${caption}`, null)
   }
 
   async verify(note, extra = {}) {
@@ -381,7 +403,18 @@ class Job {
     if (s.op === 'dismiss') { const r = await handlePopups(p, (s.buttons || []).map((b) => new RegExp(`^${b}$`, 'i'))); return { ok: true, note: r ? `Popup handled: ${r.clicked || 'left open'}` : 'No popup' } }
     if (s.op === 'key') { await p.keyboard.press(s.press); await settle(p, 900); if (!display) await handlePopups(p, [/^Yes$/i, /^Continue$/i, /^OK$/i]); return this.verify(`${s.press} pressed`) }
     if (s.op === 'tab') { const t = await clickTab(p, s.names); if (!t) return s.optional ? { ok: true, note: 'Tab not present, continuing' } : { ok: false, reason: `Tab ${s.names.join(' / ')} not found` }; return { ok: true, note: `Tab ${t.t}` } }
-    if (s.op === 'shot') { await settle(p, 500); await this.evidence(s.name, s.caption, s.task); return { ok: true, note: `Screenshot ${s.name}` } }
+    if (s.op === 'shot') {
+      await settle(p, 500)
+      if (this.qmWorkflow && !this.readOnly) {
+        const screen = await captureDom(p)
+        const visibleInputs = screen.els.some((e) => e.k === 'input' || e.k === 'button')
+        if (await isLoginPage(p) || !visibleInputs || /^(?:SAP(?: Easy Access)?|Home|Logon|SAP Fiori Launchpad)$/i.test(screen.title.trim()) || /timed out|session.*(expired|ended)/i.test(await popupText(p))) {
+          return { ok: false, reason: 'SAP is not on a usable evidence screen. Reopen the required task screen before capture.' }
+        }
+      }
+      await this.evidence(s.name, s.caption, s.task)
+      return { ok: true, note: `Screenshot ${s.name}` }
+    }
     if (s.op === 'save') return saveProject(this.rctx, s)
     if (s.op === 'recipe') {
       const fn = RECIPES[s.name]
@@ -617,5 +650,8 @@ async function main() {
   }
 }
 
-process.on('SIGINT', () => process.exit(0))
-main().catch((e) => { process.stderr.write(`${e.stack}\n`); process.exit(1) })
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  if (!CONTROL || !TOKEN) { process.stderr.write('Set CONTROL_URL and RUNNER_TOKEN in runner/.env\n'); process.exit(1) }
+  process.on('SIGINT', () => process.exit(0))
+  main().catch((e) => { process.stderr.write(`${e.stack}\n`); process.exit(1) })
+}
