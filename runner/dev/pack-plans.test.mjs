@@ -28,3 +28,18 @@ test('Lab 1 automates only display transactions and retains intentional Assist h
   assert.equal(assist.steps.filter((s) => s.op === 'manual').length, 2)
   assert(planFor(user, [], 'it2406_06_pt1', 'auto').steps.every((s) => s.op === 'manual' && s.optional))
 })
+
+test('QM Lab 2 can resume from Task 8 without replaying earlier SAP postings', () => {
+  const qm = 'it2406_07_lab2'
+  const full = planFor(user, [], qm, 'assist')
+  assert.deepEqual(full.tasks.map((t) => t.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  assert.deepEqual(full.steps.filter((s) => s.op === 'shot').map((s) => s.task), [7, 8])
+  const resume = planFor(user, [8, 9, 10], qm, 'assist')
+  assert.deepEqual(resume.tasks.map((t) => t.id), [8, 9, 10])
+  assert.deepEqual(resume.tasks[0].steps.map((s) => s.op), ['fioriApp', 'manual', 'shot', 'manual'])
+  assert.equal(resume.tasks[0].steps[1].values['Required Status'], 'Valuated')
+  assert.equal(resume.tasks[1].steps[1].values['Code value-help plant'], '0001')
+  assert.equal(resume.tasks[2].steps[1].values['Mov Type'], '101')
+  assert(full.steps.filter((s) => s.op === 'manual').some((s) => s.values?.['Material search'] === 'ORWN1653*'))
+  assert(validatePlan(user, [], qm).steps.filter((s) => s.op === 'shot').every((s) => s.name.startsWith('v-entry-')))
+})

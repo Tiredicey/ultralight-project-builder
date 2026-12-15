@@ -33,8 +33,9 @@ export const TASKS = [
   {
     id: 1, title: 'Create Customer Business Partner', role: 'Sales Rep US West', area: 'SD', txn: 'BP', shot: false,
     steps: (d) => [
-      S({ op: 'fioriApp', app: 'Manage Business Partner', label: 'Open Manage Business Partner' }),
-      S({ op: 'manual', label: 'Create Organization BP', instruction: `Create Organization -> Title: Company (0003), Name: "${d.customerName}", San Diego, CA 92121, US. Add Role FLCU00 (Co Code ${d.companyCode}, Recon ${d.reconAcct}) and Role FLCU01 (Sales Org ${d.salesOrg}, Dist ${d.distChannel}, Div ${d.division}, Sales District US0002, USD, FOB San Diego, Plant ${d.plantRecv}, Tax Exempt 0). Save.`, values: { Name: d.customerName, Roles: 'FLCU00, FLCU01', 'Sales Area': `${d.salesOrg}/${d.distChannel}/${d.division}`, Plant: d.plantRecv } }),
+      S({ op: 'fioriApp', app: 'Manage Business Partner Master Data', label: 'Open Manage Business Partner' }),
+      S({ op: 'manual', label: 'Create the organization and maintain FI Customer data', instruction: 'Before creating, search for the exact organization name. If it already exists, verify and complete missing data instead of creating a duplicate. Create → Organization and select FLCU00. In Basic Data set Search Term 1. In Roles → FLCU00, maintain Company Codes and Unloading Points, then apply the draft changes. In Address → Address Details, show all fields and maintain the zone, time zone, and tax jurisdiction.', values: { Role: 'FLCU00 (FI Customer)', Title: '0003 (Company)', Name: d.customerName, Street: 'Lusk Blvd.', City: 'San Diego', 'Postal Code': '92121', Country: 'US', Region: 'CA', Language: 'EN', 'Search Term 1': d.suffix, 'Company Code': d.companyCode, 'Reconciliation Account': d.reconAcct, 'Sort Key': '002', 'Planning Group': 'E3', 'Payment Terms': '0001', 'Payment History Record': 'Checked', 'Unloading Point': 'Dock 1', 'Customer Calendar': 'US', 'Transportation Zone': 'Region West', 'Time Zone': 'PST', 'Tax Jurisdiction': 'CA0000000' } }),
+      S({ op: 'manual', label: 'Maintain sales-area data and save the business partner', instruction: 'Add role FLCU01, open its details, and create the sales area. Maintain Sales Area Details and Taxes. Apply the draft changes, finish editing the role, save the business partner, and note its SAP-assigned number from the header.', values: { Role: 'FLCU01 (Customer)', 'Sales Organization': d.salesOrg, 'Distribution Channel': d.distChannel, Division: d.division, 'Sales District': 'US0002', Currency: 'USD', Incoterms: 'FOB', 'Incoterms Location 1': 'San Diego', 'Payment Terms': '0001', 'Delivery Priority': 'Normal item', 'Shipping Conditions': 'Standard', 'Delivery Plant': d.plantRecv, 'Account Assignment Group': 'Domestic Revenue', 'Partial Delivery Per Item': 'Partial delivery allowed', 'Price Group': 'Bulk buyer', 'Customer Pricing Procedure': '1 (Standard)', 'Tax Classification': '0 (Exempt) for all three categories' } }),
       S({ op: 'captureVar', varName: 'bpNumber', pattern: 'Business Partner\\s+(\\d{5,12})', optional: true, label: 'Capture BP #' })
     ]
   },
@@ -42,7 +43,7 @@ export const TASKS = [
     id: 2, title: 'Extend Material Master with QM View', role: 'Warehouse Supervisor', area: 'QM', txn: 'MM01', shot: false,
     steps: (d) => [
       S({ op: 'txn', code: 'MM01', label: 'Open Create Material (MM01)' }),
-      S({ op: 'manual', label: 'Add Quality Management view', instruction: `Material "${d.material}", Industry: Mechanical Engineering. Select Quality Management view for Plant ${d.plantSupply}. Open Insp. Setup, add Inspection Type 02 (Active), uncheck Automatic UD, and Save.`, values: { Material: d.material, Plant: d.plantSupply, 'Insp. Type': '02 (Active, Auto UD off)' } })
+      S({ op: 'manual', label: 'Add Quality Management view', instruction: `Material "${d.material}", Industry: Mechanical Engineering. Select Quality Management and Create views selected for Plant ${d.plantSupply}. Open Insp. Setup, add Inspection Type 02 (Active), uncheck Automatic UD, and Save.`, values: { Material: d.material, Plant: d.plantSupply, 'Insp. Type': '02 (Active, Auto UD off)' } })
     ]
   },
   {
@@ -56,29 +57,30 @@ export const TASKS = [
     id: 4, title: 'Create Inspection Plan', role: 'Warehouse Supervisor', area: 'QM', txn: 'QP01', shot: false,
     steps: (d) => [
       S({ op: 'fioriApp', app: 'Manage Inspection Plans', label: 'Open Manage Inspection Plans' }),
-      S({ op: 'manual', label: 'Define Inspection Plan', instruction: `Material ${d.material}, Plant ${d.plantSupply}, Usage 6, Status 4, UoM EA. Operation 0010 (Control Key QM01). Add Characteristics: 0010 PACK (Set PACK, Sample 100%-0) and 0020 COLOR (Set COLOR, Sample 100%-0). Save.`, values: { Material: d.material, Plant: d.plantSupply, Usage: '6', Status: '4', Char1: '0010 PACK / 100%-0', Char2: '0020 COLOR / 100%-0' } })
+      S({ op: 'manual', label: 'Set up the inspection plan and operation', instruction: 'Check whether a valid plan already exists for this material and plant. In General enter plant, usage, status, and unit. In Material Assignment search with the trailing wildcard and select the Dallas material. Create operation 0010 in Operations.', values: { 'Material search': `${d.material}*`, Plant: d.plantSupply, Usage: '6', 'Overall Status': '4', 'Unit of Measure': 'EA', Operation: '0010', 'Control Key': 'QM01', Description: 'Quality Inspection' } }),
+      S({ op: 'manual', label: 'Add both characteristics and save the plan', instruction: 'Select operation 0010 and add both characteristics. For each one maintain Control Indicators, Catalog (selected set in Dallas), and Sample. Reopen the plan to edit if needed, then save and verify both characteristics are assigned to the operation.', values: { '0010': 'PACK — Packing OK — set PACK', '0020': 'COLOR — Color OK — set COLOR', 'Control Indicators': 'Characteristic Attribute; Sampling Procedure; Summarized Recording; Required Characteristic; Fixed Scope; No Documentation', 'Sampling Procedure': '100%-0', 'Base Sample Quantity': '1', 'Sample Unit': 'EA' } })
     ]
   },
   {
     id: 5, title: 'Create Stock Transport Order (ME21N)', role: 'Warehouse Employee', area: 'MM', txn: 'ME21N', shot: false,
     steps: (d) => [
       S({ op: 'txn', code: 'ME21N', label: 'Open Create Purchase Order (ME21N)' }),
-      S({ op: 'manual', label: 'Create Stock Transport Order', instruction: `Order Type: Stock Transp. Order, Supplying Plant ${d.plantSupply}, Purch Org ${d.purchOrg}, Purch Group ${d.purchGroup}, Co Code ${d.companyCode}. Line: Material ${d.material}, Qty ${d.qty}, Plant ${d.plantRecv}, Stor Loc ${d.storLoc}. Save.`, values: { 'Order Type': 'UB (Stock Transp. Order)', 'Supplying Plant': d.plantSupply, Material: d.material, Qty: d.qty, 'Receiving Plant': `${d.plantRecv}/${d.storLoc}` } }),
-      S({ op: 'captureVar', varName: 'poNumber', pattern: '(?:Order|PO)\\s+(?:number\\s+)?(\\d{8,12})', optional: true, label: 'Capture PO #' })
+      S({ op: 'manual', label: 'Create Stock Transport Order', instruction: `Order Type: Stock Transp. Order, Supplying Plant ${d.plantSupply}, Purch Org ${d.purchOrg}, Purch Group ${d.purchGroup}, Co Code ${d.companyCode}. Line: Material ${d.material}, Qty ${d.qty}, Plant ${d.plantRecv}, Stor Loc ${d.storLoc}. Use the same Women’s Off Road Bike material as in the QM setup: Task 5 omits the N in the handout, but the surrounding tasks use ${d.material}. Set delivery one week from today. If resuming, display the existing order instead of creating another one. Save and record the order number.`, values: { 'Order Type': 'UB (Stock Transp. Order)', 'Supplying Plant': d.plantSupply, 'Purchasing Organization': d.purchOrg, 'Purchasing Group': d.purchGroup, 'Company Code': d.companyCode, Material: d.material, Qty: d.qty, 'Receiving Plant / Storage Location': `${d.plantRecv}/${d.storLoc}`, 'Delivery Date': 'One week from today' } }),
+      S({ op: 'captureVar', varName: 'poNumber', pattern: '(?:created under the number|(?:Order|PO)\\s+(?:number\\s+)?)\\s*(\\d{8,12})', optional: true, label: 'Capture PO #' })
     ]
   },
   {
     id: 6, title: 'Post Goods Issue for STO (MIGO 351)', role: 'Goods Issue Clerk', area: 'MM', txn: 'MIGO', shot: false,
     steps: (d) => [
       S({ op: 'txn', code: 'MIGO', label: 'Open Post Goods Movement (MIGO)' }),
-      S({ op: 'manual', label: 'Goods Issue 351', instruction: `Select Goods Issue -> Purchase Order {poNumber}, Movement Type 351, Stor Loc ${d.storLoc}. Tick Item OK and Post.`, values: { Action: 'Goods Issue', PO: '{poNumber}', 'Mov Type': '351', 'Stor Loc': d.storLoc } })
+      S({ op: 'manual', label: 'Goods Issue 351', instruction: `Select Goods Issue -> Purchase Order {poNumber}, Movement Type 351, Stor Loc ${d.storLoc}. Check existing order history before posting. If 351 is already posted, use its material document; otherwise tick Item OK, post once, and note the material document number. If the PO field above is not prefilled by this run, use the number from Task 5.`, values: { Action: 'Goods Issue', PO: '{poNumber}', 'Mov Type': '351', 'Stor Loc': d.storLoc } })
     ]
   },
   {
     id: 7, title: 'Display Inspection Lot', role: 'Goods Issue Clerk', area: 'QM', txn: 'QA03', shot: true,
     steps: (d) => [
       S({ op: 'fioriApp', app: 'Manage Inspection Lots', label: 'Open Manage Inspection Lots' }),
-      S({ op: 'manual', label: 'Open Inspection Lot for ORWN1', instruction: `Search Material ${d.material} and open the newly generated Inspection Lot details.`, values: { Material: d.material } }),
+      S({ op: 'manual', label: 'Open Inspection Lot for ORWN1', instruction: `Filter by ${d.material} and open the Dallas inspection lot that matches your Task 6 goods-issue document; do not select by material alone if several lots exist. Record its lot number; show the lot heading and Origin tab with the material document, lot quantity, and sample size. Click Continue while those details are still on screen.`, values: { Material: d.material } }),
       S({ op: 'captureVar', varName: 'lotNumber', pattern: 'Inspection Lot\\s+(\\d{8,14})', optional: true, label: 'Capture Inspection Lot #' }),
       S({ op: 'shot', name: 'qm-lab2-t7-lot', caption: `Task 7: Inspection Lot details for ${d.material}` })
     ]
@@ -87,22 +89,23 @@ export const TASKS = [
     id: 8, title: 'Record Inspection Results', role: 'Goods Issue Clerk', area: 'QM', txn: 'QE51N', shot: true,
     steps: (d) => [
       S({ op: 'fioriApp', app: 'Record Inspection Results', label: 'Open Record Inspection Results' }),
-      S({ op: 'manual', label: 'Record COLOR inspection results', instruction: `Open Lot {lotNumber}. Record Code Group COLOR, Code 4 (Green), Inspected ${d.qty}, Nonconforming 0. Valuate before screenshot, then Save.`, values: { Lot: '{lotNumber}', 'Code Group': 'COLOR', Code: '4 (Green)', Inspected: d.qty, Nonconforming: '0' } }),
-      S({ op: 'shot', name: 'qm-lab2-t8-valuated', caption: `Task 8: Inspection Results showing Valuated status for ${d.material}` })
+      S({ op: 'manual', label: 'Valuate both inspection results before capturing', instruction: `Open the exact Dallas lot recorded in Task 7 (Lot {lotNumber} if captured in this run). Check that both inspection objects are available. If the lot shows no operations or a zero sample, stop and check the Task 4 plan assignment and lot status with the instructor; do not generate another goods issue. If results are already saved, display and verify them rather than overwrite them. Otherwise use value help to enter COLOR / 4 (green), ${d.qty} Inspected, and 0 Nonconforming for both objects as directed by the handout. If SAP does not offer COLOR / 4 for an object, stop and confirm the expected code with the instructor. Leave both rows and the Valuated status visible, then click Continue without saving yet.`, values: { 'Code Group (both)': 'COLOR', 'Code (both)': '4 (green)', 'Inspected (each)': d.qty, 'Nonconforming (each)': '0', 'Required Status': 'Valuated' } }),
+      S({ op: 'shot', name: 'qm-lab2-t8-valuated', caption: `Task 8: Both inspection results showing Valuated status for ${d.material}` }),
+      S({ op: 'manual', label: 'Save the valuated results', instruction: 'After the screenshot has been captured, save the results once (unless already saved). Confirm the result before going to Manage Usage Decision.' })
     ]
   },
   {
     id: 9, title: 'Make Usage Decision', role: 'Goods Issue Clerk', area: 'QM', txn: 'QA11', shot: false,
     steps: (d) => [
       S({ op: 'fioriApp', app: 'Manage Usage Decision', label: 'Open Manage Usage Decision' }),
-      S({ op: 'manual', label: 'Accept Usage Decision', instruction: `Open Lot {lotNumber}, choose UD Code A (Goods issue and Accept), and Save.`, values: { Lot: '{lotNumber}', 'UD Code': 'A (Accept)' } })
+      S({ op: 'manual', label: 'Accept Usage Decision', instruction: `Open the verified Task 7 lot ({lotNumber} if captured in this run). Confirm the results were saved. If there is no existing decision, edit and use F4 on the Usage Decision tab to select Goods issue → Accept in plant 0001. Save once and verify the recorded decision.`, values: { 'Code description': 'Goods issue → Accept', 'Code value-help plant': '0001' } })
     ]
   },
   {
     id: 10, title: 'Create Goods Receipt (MIGO 101)', role: 'Goods Receipt Clerk', area: 'MM', txn: 'MIGO', shot: false,
     steps: (d) => [
       S({ op: 'txn', code: 'MIGO', label: 'Open Post Goods Movement (MIGO)' }),
-      S({ op: 'manual', label: 'Goods Receipt 101', instruction: `Select Goods Receipt -> Purchase Order {poNumber}, Movement Type 101, Stor Loc ${d.storLoc}. Tick Item OK and Post.`, values: { Action: 'Goods Receipt', PO: '{poNumber}', 'Mov Type': '101', 'Stor Loc': d.storLoc } })
+      S({ op: 'manual', label: 'Goods Receipt 101', instruction: `Select Goods Receipt -> Purchase Order {poNumber}, Movement Type 101, Stor Loc ${d.storLoc}. Use the existing Task 5 order if no PO number was captured in this run. Confirm Task 9 is saved and that order history does not already show the receipt for this transfer. Verify the quantity and receiving plant, tick Item OK and post once. Record the receipt material document number.`, values: { Action: 'Goods Receipt', PO: '{poNumber}', 'Mov Type': '101', 'Stor Loc': d.storLoc } })
     ]
   }
 ]

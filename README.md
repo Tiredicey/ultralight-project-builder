@@ -2,7 +2,16 @@
 
 Owner-gated control site plus a Playwright browser subagent for **IT2406 Performance Task 1: Project Management (PS) and Financial Accounting (FI), Development of Ultralight Bike** on SAP WebGUI (`m53p.ucc.cloud`, system M53, client 236).
 
-The site streams the real SAP screen to a live canvas, overlays the captured DOM fields, types the task data, verifies each step against the SAP status bar, and hands control back to a person whenever SAP needs one.
+The site streams the real SAP screen to a live canvas, overlays the captured DOM fields, and hands control back to a person when SAP requires an operator. Automated checks verify only the steps they explicitly cover.
+
+## 07 Lab 2 — Quality Management in SD and Procurement
+
+1. Open [the control site](https://ultralight-project-builder.pages.dev/), sign in, and select **07 Lab 2** on Launch. Choose your SAP account. Use **Select Tasks 8–10 in Assist** if the stock transfer and inspection lot already exist. Validate is read-only and checks screen entry, not completed lab work.
+2. Match the Dallas lot to the existing stock transport order and its 351 material document. If the lot shows no operations or the sample size is zero, review the Task 4 plan assignment, operation, and sampling with the instructor. Do not post a second goods issue to work around it.
+3. For Task 8, leave both inspection results visible with status **Valuated** when you continue from the capture handoff. Save at the following handoff. Then record the usage decision and post 101 only if the original order still needs its receipt.
+4. The handout requires exactly two labeled screenshots in Word: **Task 7 — Inspection Lot details** and **Task 8 — both Valuated results**. The run's **Download Word Report** (`GET /api/jobs/:id/report.docx`) contains that run's captured evidence. If Task 7 came from an earlier run or the provided reference, include it separately in the same submission Word file. Validate entry screenshots are not submission figures.
+
+Pack metadata is served at `GET /api/pack?packId=it2406_07_lab2`. The existing D1 job and evidence records are reused; no storage or schema changes are needed. Lab 2 posting and result entry are operator-guided, not automated. Full completion must be verified in SAP; the release does not automatically repair an unreleased inspection lot or post replacement documents.
 
 ## Architecture
 

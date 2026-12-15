@@ -265,6 +265,7 @@ async function viewLaunch() {
   S.selTasks = new Set([...S.selTasks].filter((id) => validIds.has(id)))
   if (!S.selTasks.size) pack.tasks.forEach((t) => S.selTasks.add(t.id))
   const a = S.accounts.find((x) => x.sap_user === S.selAccount)
+  const qmLab = S.packId === 'it2406_07_lab2'
   v.innerHTML = `
   ${hero('launch', { title: `Run <span class="grad">${esc(activePack.code || 'SAP')}</span> pack`, text: esc(activePack.description || `Pick an allowlisted SAP account in client ${pack.client}, choose tasks, then watch and steer on the live canvas. One run per SAP user at a time, because WebGUI allows one dialog session.`), meta: `<span class="pill ${S.runnersOnline ? 'ok' : 'err'}"><i class="live-dot"></i>${S.runnersOnline ? `${S.runnersOnline} runner online` : 'No runner online'}</span><span class="pill">${pack.tasks.length} tasks</span><span class="pill">${S.accounts.length} account${S.accounts.length === 1 ? '' : 's'}</span>` })}
   ${S.accounts.length ? '' : `<div class="card" style="margin-bottom:1rem"><h3>No SAP account granted yet</h3><p class="muted small">${S.user.role === 'owner' ? 'Add LEARN-### accounts in the Owner console, then grant them.' : 'Ask the owner to grant you a LEARN-### account.'}</p></div>`}
@@ -272,20 +273,21 @@ async function viewLaunch() {
     <section class="card stack">
       <div class="field"><label for="packSel">Lab pack</label><select class="input" id="packSel">${(pack.packs || []).map((p) => `<option value="${esc(p.id)}" ${p.id === S.packId ? 'selected' : ''}>${esc(p.code)} · ${esc(p.shortTitle)} (${p.taskCount} tasks, ${p.entry === 'flp' ? 'Fiori' : 'WebGUI'})</option>`).join('')}</select></div>
       <div class="row" style="justify-content:space-between"><h2>Tasks</h2><div class="row"><button type="button" class="btn sm" id="all">All</button><button type="button" class="btn sm" id="none">None</button><button type="button" class="btn sm" id="shots">Screenshot tasks</button></div></div>
+      ${qmLab ? `<section class="stack" aria-label="Resume Quality Management Lab"><div><b>Resume at Task 8</b><p class="small muted">Use the existing inspection lot and transport order. If the lot has no operations or a zero sample size, verify the inspection plan before recording results. The Word submission needs Task 7 lot details and Task 8 results marked Valuated.</p></div><div><button type="button" class="btn sm" id="resumeQm">Select Tasks 8–10 in Assist</button></div></section>` : ''}
       <div class="tasks">${pack.tasks.map((t) => `<label class="task"><input type="checkbox" name="t" value="${t.id}" ${S.selTasks.has(t.id) ? 'checked' : ''}><b>${t.id}. ${esc(t.title)}</b><span>${esc(t.role)} · ${esc(t.area)} · <code>${esc(t.txn)}</code>${t.shot ? ' · screenshot' : ''}</span></label>`).join('')}</div>
     </section>
     <aside class="stack">
       <section class="card stack">
         <h2>Account</h2>
         <div class="field"><label for="acc">SAP user (client 236)</label><select class="input" id="acc">${S.accounts.map((x) => `<option value="${esc(x.sap_user)}" ${x.sap_user === S.selAccount ? 'selected' : ''}>${esc(x.sap_user)}${x.label ? ` · ${esc(x.label)}` : ''}</option>`).join('')}</select></div>
-        ${a ? `<dl class="kv"><dt>Project</dt><dd>${esc(a.project)}</dd><dt>Supplier</dt><dd>114${esc(a.suffix)}</dd><dt>PS text</dt><dd>PH-${esc(a.suffix)}-1</dd><dt>Runner</dt><dd>${a.runnerOnline ? '<span class="pill ok">ready</span>' : '<span class="pill err">offline</span>'}</dd></dl>` : ''}
+        ${a ? `<dl class="kv">${qmLab ? `<dt>Customer</dt><dd>Quality Bikes ${esc(a.suffix)}</dd><dt>Material</dt><dd>ORWN1${esc(a.suffix)}</dd><dt>Transfer</dt><dd>DL00 → SD00 / FG00</dd>` : `<dt>Project</dt><dd>${esc(a.project)}</dd><dt>Supplier</dt><dd>114${esc(a.suffix)}</dd><dt>PS text</dt><dd>PH-${esc(a.suffix)}-1</dd>`}<dt>Runner</dt><dd>${a.runnerOnline ? '<span class="pill ok">ready</span>' : '<span class="pill err">offline</span>'}</dd></dl>` : ''}
         <div class="field"><label for="pw">SAP password for this run</label><input class="input" id="pw" type="password" autocomplete="off" placeholder="Leave empty if the runner holds it"></div>
         <p class="small muted">Sealed with AES-GCM in D1, handed once to the runner at claim time, then wiped. Passwords may differ per account.</p>
       </section>
       <section class="card stack">
         <h2>Mode</h2>
         <div class="modes">
-          ${[['assist', 'Assist', 'Automation runs, pauses on manual steps and failures, you finish on the canvas.'], ['auto', 'Autopilot', 'Only stops on errors. Manual steps still wait for you.'], ['observe', 'Observe', 'Login and read-back only. Canvas input is blocked.'], ['validate', 'Validate', 'Read-only. Checks in SAP whether each selected task is already done and reports pass or fail per task.']].map(([k, l, d]) => `<label class="mode"><input type="radio" name="mode" value="${k}" ${S.mode === k ? 'checked' : ''}><b>${l}</b><span class="small muted">${d}</span></label>`).join('')}
+          ${[['assist', 'Assist', 'Automation runs, pauses on manual steps and failures, you finish on the canvas.'], ['auto', 'Autopilot', 'Only stops on errors. Manual steps still wait for you.'], ['observe', 'Observe', 'Login and read-back only. Canvas input is blocked.'], ['validate', 'Validate', qmLab ? 'Read-only. Opens the selected SAP screens; does not verify task completion.' : 'Read-only. Checks in SAP whether each selected task is already done and reports pass or fail per task.']].map(([k, l, d]) => `<label class="mode"><input type="radio" name="mode" value="${k}" ${S.mode === k ? 'checked' : ''}><b>${l}</b><span class="small muted">${d}</span></label>`).join('')}
         </div>
         <button class="btn primary" type="submit" ${S.accounts.length ? '' : 'disabled'}>Start run</button>
       </section>
@@ -296,6 +298,13 @@ async function viewLaunch() {
   $('#all').onclick = () => { pack.tasks.forEach((t) => S.selTasks.add(t.id)); viewLaunch() }
   $('#none').onclick = () => { S.selTasks.clear(); viewLaunch() }
   $('#shots').onclick = () => { S.selTasks = new Set(pack.tasks.filter((t) => t.shot).map((t) => t.id)); viewLaunch() }
+  $('#resumeQm')?.addEventListener('click', () => {
+    document.querySelectorAll('input[name=t]').forEach((i) => { i.checked = Number(i.value) >= 8 })
+    sync()
+    S.mode = 'assist'
+    $('#launch input[name=mode][value=assist]').checked = true
+    toast('Tasks 8–10 selected in Assist. Start the run when ready.')
+  })
   $('#packSel')?.addEventListener('change', (e) => { S.packId = e.target.value; S.selTasks.clear(); viewLaunch() })
   $('#acc')?.addEventListener('change', (e) => { S.selAccount = e.target.value; viewLaunch() })
   document.querySelectorAll('input[name=mode]').forEach((i) => i.addEventListener('change', () => { S.mode = i.value }))
