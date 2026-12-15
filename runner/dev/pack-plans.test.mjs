@@ -110,3 +110,64 @@ test('all 21 QM tasks map legacy and current plans to guarded WebGUI entry', () 
     }
   }
 })
+
+test('QM acknowledgement rechecks visible errors without repeating posting instructions', async () => {
+  const { chromium } = await import('playwright')
+  const { Job } = await import('../src/index.mjs')
+  const browser = await chromium.launch()
+  try {
+    for (const mode of ['assist', 'auto']) {
+      const packId = 'it2406_07_lab2'
+      const plan = planFor(user, [10], packId, mode)
+      const job = new Job({ mode, sapUser: user, packId }, plan, browser)
+      job.page = await browser.newPage()
+      await job.page.setContent('<title>Goods Receipt</title><button>Review</button><div role="status">Posting error</div>')
+      const prompts = []
+      job.handoff = async (prompt) => {
+        prompts.push({ ...prompt })
+        if (prompts.length === 2) {
+          assert.match(prompt.error, /Posting error/)
+          assert.match(prompt.instruction, /Do not repeat/)
+          assert.equal(prompt.values, undefined)
+          await job.page.locator('[role=status]').evaluate(el => el.remove())
+        }
+        assert(prompts.length <= 2)
+        return 'continue'
+      }
+      const result = await job.exec(plan.steps.find(s => s.op === 'manual'))
+      assert.equal(prompts.length, 2)
+      assert(!Object.values(prompts[0].values).includes('{poNumber}'))
+      assert.match(prompts[0].instruction, /look up the verified Task 5/)
+      assert.equal(result.manual, true)
+      assert.match(result.note, /not independently verified/)
+      await job.page.close()
+    }
+  } finally { await browser.close() }
+})
+
+test('Part II evidence rejects the wrong WebGUI view and closed pages cannot recover', async () => {
+  const { chromium } = await import('playwright')
+  const { Job } = await import('../src/index.mjs')
+  const { recoverSession } = await import('../src/sap.mjs')
+  const browser = await chromium.launch()
+  try {
+    const packId = 'it2406_07_pt1'
+    const plan = planFor(user, [20, 21], packId, 'auto')
+    const job = new Job({ mode: 'auto', sapUser: user, packId }, plan, browser)
+    job.page = await browser.newPage()
+    const payment = plan.steps.find(s => s.task === 21 && s.op === 'manual')
+    assert(!JSON.stringify(payment.values).match(/25000|\{TODAY\}|\{MONTH\}/))
+    assert.match(payment.instruction, /amount and currency from the exact open invoice/)
+    let uploads = 0
+    job.evidence = async () => { uploads++ }
+    const shot = plan.steps.find(s => s.task === 20 && s.op === 'shot')
+    await job.page.setContent('<title>Change Billing Documents</title><button>Continue</button>')
+    assert.match((await job.exec(shot)).reason, /Wrong evidence screen/)
+    assert.equal(uploads, 0)
+    await job.page.setContent('<title>Document Flow</title><button>Details</button>')
+    assert.equal((await job.exec(shot)).ok, true)
+    assert.equal(uploads, 1)
+    await job.page.close()
+    assert.equal((await recoverSession(job.page, {})).ok, false)
+  } finally { await browser.close() }
+})

@@ -57,6 +57,16 @@ async function call(path, body) {
 const ERR_RE = /(does not exist|not allowed|not authorized|keine Berechtigung|invalid|ungültig|is locked|gesperrt|error|fehler|not possible|cannot be|must be)/i
 const isErr = async (page) => page.evaluate(() => !!document.querySelector('[class*="MessageBar"][class*="rror"], [class*="sbar"] [class*="rror"], [class*="Msg"][class*="rror"] , [title="Error"], [aria-label="Error"]')).catch(() => false)
 
+// These are observed WebGUI evidence views, not proof of the selected record.
+const qmEvidenceTitles = {
+  'qm-pt1-t17-confirmation': /^Confirm Transfer Order: Overview of Transfer Order Items$/i,
+  'qm-pt1-t20-billing-posted': /^Document Flow$/i,
+  'qm-pt1-t21-payment-clearing': /^Post Incoming Payments:?\s+Process open items$/i
+}
+const sessionLost = /timed out|session.*(expired|ended)/i
+const shellTitle = /^(?:SAP(?: Easy Access)?|Home|Logon|SAP Fiori Launchpad)$/i
+const browserLostReason = 'SAP browser page closed. Verify the pending document and posting history in SAP before starting a new run. Do not repeat a Save or Post with an unknown outcome.'
+
 const EVENT_CAP = 600
 const RETRYABLE = /Read-back differs|missing after Enter|already exists$|No free row for|Create button not found|Create > Project menu item not found|Project definition fields not found|Tree object .* not found|Clicked tree row but header|not open, title|Internal processing grid not found|Button .* not found|Fiori app .* not found|did not show its expected screen|WebGUI screen not found|not in DOM|Target (page|closed)|Execution context was destroyed|Timeout \d+ms/i
 
@@ -86,6 +96,7 @@ export class Job {
     this.context = await this.browser.newContext({ viewport: VIEW, deviceScaleFactor: 1, locale: 'en-US', ignoreHTTPSErrors: false })
     this.page = await this.context.newPage()
     this.page.on('dialog', (d) => (this.readOnly || this.qmWorkflow || this.job.packId === 'it2406_07_lab1' ? d.dismiss() : d.accept()).catch(() => {}))
+    this.page.on('close', () => { if (this.alive && this.qmWorkflow) this.decide('browser_lost') })
     this.rctx.page = this.page
     this.alive = true
     this.syncLoop = this.loopSync()
@@ -113,6 +124,7 @@ export class Job {
       while (this.idx < this.steps.length && !this.aborted) {
         await this.gate()
         if (this.aborted) break
+        if (this.qmWorkflow && this.page.isClosed()) throw new Error(browserLostReason)
         let s = this.steps[this.idx]
         if (this.waited) {
           this.waited = false
@@ -141,6 +153,7 @@ export class Job {
         }
         const out = await this.exec(s).catch((e) => ({ ok: false, reason: e.message }))
         if (this.aborted) break
+        if (this.qmWorkflow && this.page.isClosed()) throw new Error(browserLostReason)
         if (out.redo) continue
         if (this.qmWorkflow && (s.op === 'qmTransferLookup' || (s.op === 'shot' && !this.readOnly)) && !out.ok) {
           const lookup = s.op === 'qmTransferLookup'
@@ -351,6 +364,22 @@ export class Job {
     return { ok: true, note, statusbar: sb, ...extra }
   }
 
+  async qmScreenIssue(step) {
+    const p = this.page
+    if (p.isClosed()) return browserLostReason
+    const screen = await captureDom(p)
+    const popup = await popupText(p)
+    if (await isLoginPage(p) || shellTitle.test(screen.title.trim()) || sessionLost.test(popup) || !screen.els.some(e => e.k === 'input' || e.k === 'button')) {
+      return 'SAP is not on a usable task screen. Restore the exact document or evidence screen before continuing.'
+    }
+    const checked = await this.verify('SAP screen checked')
+    if (!checked.ok) return checked.reason
+    if (popup && ERR_RE.test(popup)) return 'SAP has an open error dialog. Review it on the canvas before continuing.'
+    const expected = step && qmEvidenceTitles[step.name]
+    if (expected && !expected.test(screen.title.trim())) return `Wrong evidence screen for ${step.caption}. Reopen the required WebGUI view before capture.`
+    return null
+  }
+
   async exec(s) {
     const p = this.page, d = this.plan.data
     const sub = (v) => subst(v, this.ctx.vars)
@@ -378,9 +407,34 @@ export class Job {
     }
     if (s.op === 'manual') {
       if (s.optional && this.job.mode === 'auto') return { skipped: true, reason: `${s.label} is optional` }
-      const dcs = await this.handoff({ title: s.label, manual: true, required: this.qmWorkflow && !s.optional, instruction: sub(s.instruction || ''), values: s.values ? Object.fromEntries(Object.entries(s.values).map(([k, v]) => [k, sub(v)])) : undefined }, s.key)
-      if (dcs === 'skip') return { skipped: true, reason: s.label }
-      return { ok: true, warn: true, manual: true, note: `${s.label}: done by operator`, statusbar: await statusbar(p) }
+      const instruction = sub(s.instruction || '')
+      const values = s.values ? Object.fromEntries(Object.entries(s.values).map(([k, v]) => [k, sub(v)])) : undefined
+      const resolveMissing = (value) => value.replace(/\{(bpNumber|poNumber|lotNumber)\}/g, (_, key) => ({ bpNumber: '[look up the verified Task 1 business partner number]', poNumber: '[look up the verified Task 5 stock transport order number]', lotNumber: '[look up the verified Task 7 inspection lot number]' })[key])
+      const missing = (value) => resolveMissing(value) !== value
+      const lookup = Object.values(values || {}).some(missing) || missing(instruction)
+      const prompt = { title: s.label, manual: true, required: this.qmWorkflow && !s.optional,
+        instruction: this.qmWorkflow ? `${resolveMissing(instruction)}${lookup ? ' Match the referenced record to your account in SAP before proceeding.' : ''}` : instruction,
+        values: this.qmWorkflow && values ? Object.fromEntries(Object.entries(values).filter(([, v]) => !missing(v))) : values }
+      while (!this.aborted) {
+        if (this.qmWorkflow && p.isClosed()) return { ok: false, blocked: true, reason: browserLostReason }
+        const dcs = await this.handoff(prompt, s.key)
+        if (dcs === 'abort' || this.aborted) return { redo: true }
+        if (dcs === 'browser_lost' || (this.qmWorkflow && p.isClosed())) return { ok: false, blocked: true, reason: browserLostReason }
+        if (dcs === 'skip') return { skipped: true, reason: s.label }
+        if (!this.qmWorkflow) return { ok: true, warn: true, manual: true, note: `${s.label}: done by operator`, statusbar: await statusbar(p) }
+        let problem
+        try {
+          await settle(p, 500)
+          problem = await this.qmScreenIssue()
+        } catch {
+          problem = 'SAP could not be read reliably after the handoff.'
+        }
+        if (!problem) return { ok: true, warn: true, manual: true, note: `${s.label}: acknowledged by operator; document identity and outcome not independently verified`, statusbar: await statusbar(p) }
+        // Recheck only; do not put the original Save/Post directions back on screen.
+        Object.assign(prompt, { title: 'Recheck SAP before continuing', error: problem, values: undefined,
+          instruction: 'Resolve the visible issue, then reopen the exact SAP document or its history and verify the outcome before continuing. Do not repeat an uncertain Save or Post.' })
+      }
+      return { redo: true }
     }
     if (s.op !== 'shot') this.rctx.vars.fastShot = false
     if (s.op === 'txn' || s.op === 'fioriApp') {
@@ -409,11 +463,8 @@ export class Job {
     if (s.op === 'shot') {
       await settle(p, 500)
       if (this.qmWorkflow && !this.readOnly) {
-        const screen = await captureDom(p)
-        const visibleInputs = screen.els.some((e) => e.k === 'input' || e.k === 'button')
-        if (await isLoginPage(p) || !visibleInputs || /^(?:SAP(?: Easy Access)?|Home|Logon|SAP Fiori Launchpad)$/i.test(screen.title.trim()) || /timed out|session.*(expired|ended)/i.test(await popupText(p))) {
-          return { ok: false, reason: 'SAP is not on a usable evidence screen. Reopen the required task screen before capture.' }
-        }
+        const problem = await this.qmScreenIssue(s)
+        if (problem) return { ok: false, reason: problem }
       }
       await this.evidence(s.name, s.caption, s.task)
       return { ok: true, note: `Screenshot ${s.name}` }

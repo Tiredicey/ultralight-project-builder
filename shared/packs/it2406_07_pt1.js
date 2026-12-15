@@ -27,7 +27,7 @@ export const TASKS = [
     manual('Confirm the Task 11 order', 'Enter the recorded putaway TO number and warehouse; review the material and quantity. Post only if the order is not yet confirmed.', { Warehouse: d.warehouse })
   ]),
   task(13, 'Create sales order', 'Sales Representative US West', 'SD', 'VA01', 'Manage Sales Orders – Version 2', (d) => [
-    manual('Create or identify the sales order', 'Search the exact customer reference and customer before creating. Resolve the business partner number using SAP value help. Enter matching sold-to and ship-to parties. Save and record the sales order number after validating the item and requested date.', { Type: 'OR', 'Sales Organization': 'UW00', 'Distribution Channel': 'WH', Division: 'BI', Customer: d.customer, Reference: d.reference, 'Requested Date': '{TODAY}', Product: d.material, Quantity: d.qty })
+    manual('Create or identify the sales order', 'Search the exact customer reference and customer before creating. Resolve the business partner number using SAP value help. Enter matching sold-to and ship-to parties. Use the requested date instructed for the exercise; check it in SAP before saving. Save and record the sales order number after validating the item and requested date.', { Type: 'OR', 'Sales Organization': 'UW00', 'Distribution Channel': 'WH', Division: 'BI', Customer: d.customer, Reference: d.reference, Product: d.material, Quantity: d.qty })
   ]),
   task(14, 'Create outbound delivery', issue, 'SD', 'VL01N', 'Create Outbound Deliveries From Sales Orders', (d) => [
     manual('Create the delivery for the Task 13 sales order', 'Check the order document flow first and reuse an existing outbound delivery. In Fiori filter by ship-to and shipping point, clear planned creation date, and select only your order. In WebGUI use the exact sales order as the reference. Record the delivery number.', { Customer: d.customer, 'Shipping Point': d.plant })
@@ -44,17 +44,17 @@ export const TASKS = [
     manual('Confirm the reviewed picking TO', 'After capture, confirm only if the TO has not already been confirmed.')
   ]),
   task(18, 'Post outbound goods issue', issue, 'SD', 'VL02N', 'Manage Outbound Deliveries', (d) => [
-    manual('Post customer shipment once', 'Open the exact delivery and confirm the picking TO is complete. Check document flow for existing goods issue. If none exists, use today as the actual goods issue date and post.', { Customer: d.customer, 'Goods Issue Date': '{TODAY}' })
+    manual('Post customer shipment once', 'Open the exact delivery and confirm the picking TO is complete. Check document flow for existing goods issue. If none exists, use the current SAP business date as the actual goods issue date and post.', { Customer: d.customer })
   ]),
   task(19, 'Create billing document', ar, 'SD', 'VF01', 'Create Billing Documents', (d) => [
     manual('Create billing for the shipped delivery', 'Check the delivery document flow for existing billing. Search the customer and select only the document linked to the shipped sales order. In WebGUI use the delivery reference. Save and record the billing number.', { Customer: d.customer })
   ]),
   task(20, 'Post billing document', ar, 'FI', 'VF02', 'Manage Billing Documents', (d) => [
-    manual('Post the exact invoice and verify status', 'Find the Task 19 billing number. Post only if To Be Posted; otherwise display the already-posted document. Verify Completed in Fiori or the linked accounting document in WebGUI before capture.', { Search: `${d.customer}*` }),
+    manual('Post the exact invoice and verify status', 'Find the Task 19 billing number. Post only if To Be Posted; otherwise display the already-posted document. In WebGUI open Document Flow and leave the exact completed invoice with its linked accounting entry visible before capture.', { Search: `${d.customer}*` }),
     shot(20, 'billing-posted', 'Task 20 — Posted billing document')
   ]),
   task(21, 'Clear invoice with incoming payment', ar, 'FI', 'F-28', 'Post Incoming Payments', (d) => [
-    manual('Prepare payment clearing without posting yet', 'Verify the actual open invoice and amount before entering anything. Select only the open item for the posted invoice. Verify that the balance is zero and leave the clearing screen visible. If the item is already cleared, display it; do not pay again.', { 'Company Code': 'US00', 'Posting Date': '{TODAY}', 'Journal Entry Date': '{TODAY}', Period: '{MONTH}', 'Journal Entry Type': 'DZ', 'Expected Amount': '25000 USD', 'Bank G/L': '1810000', Customer: d.customer }),
+    manual('Prepare payment clearing without posting yet', 'Read the amount and currency from the exact open invoice item. Confirm the posting date, journal entry date, and open fiscal period in SAP; do not use the VM clock. Select only the open item for the posted invoice. Verify that the balance is zero and leave the Process Open Items screen visible. If the item is already cleared, display it; do not pay again.', { 'Company Code': 'US00', 'Journal Entry Type': 'DZ', 'Bank G/L': '1810000', Customer: d.customer }),
     shot(21, 'payment-clearing', 'Task 21 — Invoice selected for clearing and zero balance'),
     manual('Post and verify the payment after capture', 'Post once and verify the assigned accounting document and cleared invoice. Do not post if there is any remaining difference or a different invoice is selected.')
   ])

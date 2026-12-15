@@ -19,6 +19,8 @@ Select **07 PT 1** on Launch after the Lab 2 receipt is confirmed. The pack foll
 
 Runner 1.3.6 retries QM screen entry with backoff but does not automatically replay unsuccessful non-navigation steps or continue a handoff on a recovered blank SAP screen. Both Assist and Autopilot retain operator handoffs for posting and data entry; fully unattended posting and restart-resume reconciliation are not implemented. On SAP document locks, close the session holding the document or ask the SAP administrator to confirm and clear a stale lock; check the original documents before restarting. The production target is `https://ultralight-project-builder.pages.dev/`. Publishing the code requires a separate Cloudflare Pages deployment.
 
+Runner 1.3.11 keeps guided QM handoffs on the same step when a visible SAP error or unusable screen is detected. On a closed browser page, check SAP document history before starting a new run. The payment prompt uses the actual open-item amount and SAP dates. Part II screenshots check WebGUI view titles; operators must still verify exact records, statuses and balances. No postings are replayed.
+
 Runner 1.3.10 opens all 21 QM task entry screens directly in WebGUI without depending on a Fiori tile. It waits for a matching screen title and does not fail over to another SAP host. Update the entire checkout on the runner VM, restart when idle, and launch a new job. Entry checks do not verify postings.
 
 Runner 1.3.9 also resolves Task 11 fields by exact accessible name, not just title, and refuses ambiguous inputs. Failed QM transaction entry can be retried but cannot be marked complete by hand. `node --test runner/dev/pack-plans.test.mjs` includes a Chromium field-lookup regression (install runner dependencies and Chromium first).

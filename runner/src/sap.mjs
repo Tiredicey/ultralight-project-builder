@@ -549,6 +549,7 @@ export async function projectBuilderWelcome(page) {
 
 export async function recoverSession(page, ctx) {
   const notes = []
+  if (page.isClosed()) return { ok: false, notes, reason: 'SAP browser page closed; posting outcome must be checked in SAP before resuming' }
   const pop = await popupText(page)
   if (/timed out|session.*(expired|ended)|Sitzung/i.test(pop)) {
     const b = await dialogButton(page, ['Reload', 'OK', 'Neu laden'])
