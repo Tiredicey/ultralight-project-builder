@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { PACK_LIST, planFor, validatePlan } from '../../shared/pack.js'
+import { PACK_LIST, planFor, validatePlan, qmEntry } from '../../shared/pack.js'
 
 const user = 'LEARN-653'
 const lab = 'it2406_07_lab1'
@@ -37,7 +37,7 @@ test('QM Lab 2 can resume from Task 8 without replaying earlier SAP postings', (
   assert.deepEqual(full.steps.filter((s) => s.op === 'shot').map((s) => s.task), [7, 8])
   const resume = planFor(user, [8, 9, 10], qm, 'assist')
   assert.deepEqual(resume.tasks.map((t) => t.id), [8, 9, 10])
-  assert.deepEqual(resume.tasks[0].steps.map((s) => s.op), ['fioriApp', 'manual', 'shot', 'manual'])
+  assert.deepEqual(resume.tasks[0].steps.map((s) => s.op), ['txn', 'manual', 'shot', 'manual'])
   assert.equal(resume.tasks[0].steps[1].values['Required Status'], 'Valuated')
   assert.equal(resume.tasks[1].steps[1].values['Code value-help plant'], '0001')
   assert.equal(resume.tasks[2].steps[1].values['Mov Type'], '101')
@@ -50,7 +50,7 @@ test('Part II matches Tasks 11–21 and captures the three required screens', ()
   const assist = planFor(user, [], id, 'assist')
   assert.deepEqual(assist.tasks.map(t => t.id), Array.from({length: 11}, (_, i) => 11 + i))
   assert.deepEqual(assist.steps.filter(s => s.op === 'shot').map(s => s.task), [17, 20, 21])
-  assert.deepEqual(assist.tasks.at(-1).steps.map(s => s.op), ['fioriApp', 'manual', 'shot', 'manual'])
+  assert.deepEqual(assist.tasks.at(-1).steps.map(s => s.op), ['txn', 'manual', 'shot', 'manual'])
   assert(validatePlan(user, [], id).steps.every(s => ['fioriApp', 'txn'].includes(s.op) || s.name?.startsWith('v-entry-')))
   assert.deepEqual(assist.tasks[0].steps.map(s => s.op), ['txn', 'qmTransferLookup', 'manual'])
   assert.equal(assist.tasks[0].steps[0].code, 'LB11')
@@ -92,4 +92,21 @@ test('SAP field lookup uses exact labels and excludes value-help buttons', async
     assert.equal(await visibleSapInput(page, 'Plant').count(), 2)
     await assert.rejects(visibleSapInput(page, 'Plant').fill('WRONG'), /strict mode/)
   } finally { await browser.close() }
+})
+
+
+test('all 21 QM tasks map legacy and current plans to guarded WebGUI entry', () => {
+  for (const [pack, codes] of [['it2406_07_lab2', 'BP MM01 QV51 QP01 ME21N MIGO QA03 QE51N QA11 MIGO'], ['it2406_07_pt1', 'LB11 LT12 VA01 VL01N VL02N LT03 LT12 VL02N VF01 VF02 F-28']]) {
+    for (const mode of ['assist', 'auto']) {
+      const plan = planFor(user, [], pack, mode)
+      assert.equal(plan.entry, 'webgui')
+      assert.deepEqual(plan.tasks.map(t => t.steps[0].code), codes.split(' '))
+      for (const task of plan.tasks) {
+        const step = task.steps[0]
+        assert.equal(step.op, 'txn')
+        assert.deepEqual(qmEntry(pack, { op: 'fioriApp', task: task.id }), { code: step.code, expectedTitle: step.expectedTitle })
+        assert.equal(new RegExp(step.expectedTitle, 'i').test('SAP Fiori Launchpad'), false)
+      }
+    }
+  }
 })

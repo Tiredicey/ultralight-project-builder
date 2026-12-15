@@ -45,6 +45,23 @@ export const CHECKS = pt1.CHECKS
 
 export const dataFor = (sfx, packId = DEFAULT_PACK_ID) => getPack(packId).dataFor(sfx)
 
+// WebGUI initial screen titles checked on M53 (236). A launchpad is not a task screen.
+const qmEntryTitles = {
+  BP: 'Maintain Business Partner', MM01: 'Create Material', QV51: 'Create QM Control Data in SD',
+  QP01: 'Create Inspection Plan', ME21N: 'Create Purchase Order', MIGO: 'Goods (Receipt|Issue|Movement)|Transfer Posting',
+  QA03: 'Display Inspection Lot', QE51N: 'Results Recording Worklist', QA11: 'Record Usage Decision',
+  LB11: 'Display Transfer Requirement', LT12: 'Confirm Transfer Order', VA01: 'Create Sales Documents|Create Standard Order',
+  VL01N: 'Create Outbound Delivery|Outbound Delivery Create', VL02N: 'Change Outbound Delivery|Outbound Delivery .* Change',
+  LT03: 'Create Transfer Order for Delivery Note|Create TO for Delivery', VF01: 'Create Billing Document',
+  VF02: 'Change Billing Documents?', 'F-28': 'Post Incoming Payments'
+}
+export const qmEntry = (packId, step) => {
+  const pack = PACKS[packId]
+  if ((pack !== lab07_2 && pack !== pt07_1) || !['txn', 'fioriApp'].includes(step.op)) return null
+  const code = pack.TASKS.find((t) => t.id === step.task)?.txn
+  return qmEntryTitles[code] ? { code, expectedTitle: `^(?:${qmEntryTitles[code]})` } : null
+}
+
 export const planFor = (sapUser, taskIds, packId = DEFAULT_PACK_ID, mode) => {
   const sfx = suffixOf(sapUser)
   if (!sfx) throw new Error(`Invalid SAP user ${sapUser} (expected LEARN-###)`)
@@ -53,10 +70,12 @@ export const planFor = (sapUser, taskIds, packId = DEFAULT_PACK_ID, mode) => {
   const wanted = taskIds?.length ? new Set(taskIds.map(Number)) : null
   const tasks = pack.TASKS.filter((t) => !wanted || wanted.has(t.id)).map((t) => ({
     id: t.id, title: t.title, role: t.role, area: t.area, txn: t.txn, shot: t.shot,
-    steps: (mode === 'assist' && t.assistSteps ? t.assistSteps(d) : t.steps(d)).map((s, i) => ({
-      key: `${t.id}.${i + 1}`, task: t.id, ...s,
-      ...(s.op === 'fioriApp' ? { txn: s.txn ?? (/^[A-Z][A-Z0-9_]*$/.test(t.txn) && t.txn !== 'DOC' ? t.txn : '') } : {})
-    }))
+    steps: (mode === 'assist' && t.assistSteps ? t.assistSteps(d) : t.steps(d)).map((s, i) => {
+      const step = { key: `${t.id}.${i + 1}`, task: t.id, ...s }
+      const route = qmEntry(pack.PACK_META.id, step)
+      if (route) return { ...step, ...route, op: 'txn', label: `Open ${route.code} (WebGUI)` }
+      return s.op === 'fioriApp' ? { ...step, txn: s.txn ?? (/^[A-Z][A-Z0-9_]*(?:-[A-Z0-9]+)*$/.test(t.txn) && t.txn !== 'DOC' ? t.txn : '') } : step
+    })
   }))
   return {
     packId: pack.PACK_META.id,

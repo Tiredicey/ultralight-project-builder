@@ -5,6 +5,7 @@ import { RECIPES, saveProject } from './recipes.mjs'
 import { Checker } from './checks.mjs'
 import { loadEnv, localAccounts } from './env.mjs'
 import { VERSION } from './version.mjs'
+import { qmEntry } from '../../shared/pack.js'
 import { hostname, cpus, totalmem } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -57,7 +58,7 @@ const ERR_RE = /(does not exist|not allowed|not authorized|keine Berechtigung|in
 const isErr = async (page) => page.evaluate(() => !!document.querySelector('[class*="MessageBar"][class*="rror"], [class*="sbar"] [class*="rror"], [class*="Msg"][class*="rror"] , [title="Error"], [aria-label="Error"]')).catch(() => false)
 
 const EVENT_CAP = 600
-const RETRYABLE = /Read-back differs|missing after Enter|already exists$|No free row for|Create button not found|Create > Project menu item not found|Project definition fields not found|Tree object .* not found|Clicked tree row but header|not open, title|Internal processing grid not found|Button .* not found|Fiori app .* not found|not in DOM|Target (page|closed)|Execution context was destroyed|Timeout \d+ms/i
+const RETRYABLE = /Read-back differs|missing after Enter|already exists$|No free row for|Create button not found|Create > Project menu item not found|Project definition fields not found|Tree object .* not found|Clicked tree row but header|not open, title|Internal processing grid not found|Button .* not found|Fiori app .* not found|did not show its expected screen|WebGUI screen not found|not in DOM|Target (page|closed)|Execution context was destroyed|Timeout \d+ms/i
 
 export class Job {
   constructor(job, plan, browser) {
@@ -68,7 +69,7 @@ export class Job {
     this.steps = plan.steps; this.idx = 0; this.status = 'running'; this.prompt = null
     this.events = []; this.paused = false
     this.stepOnce = false; this.aborted = false; this.seq = 0; this.lastHash = ''; this.lastFrameAt = 0; this.activeAt = Date.now(); this.target = null
-    this.ctx = { host: SAP_HOST, fallbackHost: SAP_HOST_FALLBACK, client: SAP_CLIENT, user: job.sapUser, password: job.password || LOCAL[job.sapUser] || '', entry: plan.entry || 'webgui', vars: {} }
+    this.ctx = { host: SAP_HOST, fallbackHost: this.qmWorkflow ? '' : SAP_HOST_FALLBACK, client: SAP_CLIENT, user: job.sapUser, password: job.password || LOCAL[job.sapUser] || '', entry: this.qmWorkflow ? 'webgui' : plan.entry || 'webgui', vars: {} }
     this.results = { ok: 0, failed: 0, manual: 0, skipped: 0 }
     this.autoTries = {}
     this.seen = new Set(); this.ack = []; this.watched = true
@@ -385,12 +386,14 @@ export class Job {
     if (s.op === 'txn' || s.op === 'fioriApp') {
       this.screen = null
       const ctx = { ...this.ctx, password: this.secret }
-      const r = s.op === 'txn' ? await gotoTxn(p, ctx, s.code) : await openFioriApp(p, ctx, sub(s.app || ''), sub(s.hash || ''), s.txn || '')
+      const route = qmEntry(this.job.packId, s)
+      if (this.qmWorkflow && !route) return { ok: false, reason: `No verified WebGUI route is configured for QM task ${s.task}` }
+      const r = route ? await gotoTxn(p, ctx, route.code, route.expectedTitle) : s.op === 'txn' ? await gotoTxn(p, ctx, s.code) : await openFioriApp(p, ctx, sub(s.app || ''), sub(s.hash || ''), s.txn || '')
       this.ctx.host = ctx.host
       if (!r.ok) return r
       const w = s.code === 'CJ20N' && !this.readOnly ? await projectBuilderWelcome(p) : []
-      const verified = await this.verify(r.note || `${s.code} open${w.length ? ` (${w.join('; ')})` : ''}`, { warn: r.warn })
-      if (verified.ok) this.screen = s
+      const verified = await this.verify(r.note || `${route?.code || s.code} open${w.length ? ` (${w.join('; ')})` : ''}`, { warn: r.warn })
+      if (verified.ok) this.screen = route ? { ...s, ...route } : s
       return verified
     }
     if (s.op === 'click') { const hit = await clickButton(p, s.names.map((n) => (n instanceof RegExp ? n : sub(n)))); return hit ? { ok: true, note: `Clicked ${hit.t}` } : (s.optional ? { ok: true, note: `Button ${s.names[0]} not present` } : { ok: false, reason: `Button ${s.names.join(' / ')} not found` }) }

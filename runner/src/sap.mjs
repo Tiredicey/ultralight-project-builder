@@ -178,7 +178,7 @@ export async function login(page, ctx) {
   return { ok: true }
 }
 
-export async function gotoTxn(page, ctx, code) {
+export async function gotoTxn(page, ctx, code, expectedTitle) {
   await gotoWithFailover(page, ctx, (h) => webgui(h, ctx.client, code))
   await settle(page, 1500)
   if (await isLoginPage(page)) {
@@ -186,6 +186,10 @@ export async function gotoTxn(page, ctx, code) {
     if (!r.ok) return r
     await gotoWithFailover(page, ctx, (h) => webgui(h, ctx.client, code))
     await settle(page, 1500)
+  }
+  if (expectedTitle) {
+    const matched = await page.waitForFunction((pattern) => new RegExp(pattern, 'i').test(document.title.trim()), expectedTitle, { timeout: 15000 }).then(() => true, () => false)
+    if (!matched) return { ok: false, reason: await statusbar(page) || `WebGUI ${code} did not show its expected screen (received: ${await page.title().catch(() => 'unavailable')})` }
   }
   const sb = await statusbar(page)
   if (await isLoginPage(page)) return { ok: false, reason: `SAP login still required for ${code}` }
@@ -195,7 +199,7 @@ export async function gotoTxn(page, ctx, code) {
 }
 
 export async function openFioriApp(page, ctx, appName, hash = '', txn = '') {
-  const fallback = /^[A-Z][A-Z0-9_]*$/.test(txn) && txn !== 'DOC'
+  const fallback = /^[A-Z][A-Z0-9_]*(?:-[A-Z0-9]+)*$/.test(txn) && txn !== 'DOC'
   const tiles = '.sapUshellTile:visible, .sapMGT:visible'
   const shell = '#shell-header:visible, #sf:visible'
   const result = (note) => ({ ok: true, note })

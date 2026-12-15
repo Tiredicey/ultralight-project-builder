@@ -4,7 +4,7 @@ export const PACK_META = {
   title: 'QM in SD & Procurement: End-to-End Inspection Lot & STO',
   shortTitle: 'QM in SD & Procurement',
   module: 'QM / SD / MM',
-  entry: 'flp',
+  entry: 'webgui',
   screenshots: 2,
   description: 'Create Customer BP, extend ORWN1### QM view, create Quality Info Record, Inspection Plan, Stock Transport Order, Goods Issue (351), Inspection Results, Usage Decision, and Goods Receipt (101).'
 }

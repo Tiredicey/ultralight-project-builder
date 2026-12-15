@@ -1,7 +1,7 @@
 export const PACK_META = {
   id: 'it2406_07_pt1', code: '07 PT 1',
   title: 'SAP Quality Management Case Study Part II', shortTitle: 'QM Order-to-Cash',
-  module: 'QM / WM / SD / FI', entry: 'flp', screenshots: 3,
+  module: 'QM / WM / SD / FI', entry: 'webgui', screenshots: 3,
   description: 'Continue after Lab 2 goods receipt: Tasks 11–21 cover putaway, sales, picking, goods issue, billing, and incoming payment.'
 }
 
