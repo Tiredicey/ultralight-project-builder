@@ -57,11 +57,46 @@ async function call(path, body) {
 const ERR_RE = /(does not exist|not allowed|not authorized|keine Berechtigung|invalid|ungültig|is locked|gesperrt|error|fehler|not possible|cannot be|must be)/i
 const isErr = async (page) => page.evaluate(() => !!document.querySelector('[class*="MessageBar"][class*="rror"], [class*="sbar"] [class*="rror"], [class*="Msg"][class*="rror"] , [title="Error"], [aria-label="Error"]')).catch(() => false)
 
-// These are observed WebGUI evidence views, not proof of the selected record.
 const qmEvidenceTitles = {
+  'qm-lab2-t7-lot': /^(?:Inspection Lot|Display Inspection Lot\b.*)$/i,
+  'qm-lab2-t8-valuated': /^(?:Record Inspection Results|Results Recording\b.*)$/i,
   'qm-pt1-t17-confirmation': /^Confirm Transfer Order: Overview of Transfer Order Items$/i,
-  'qm-pt1-t20-billing-posted': /^Document Flow$/i,
-  'qm-pt1-t21-payment-clearing': /^Post Incoming Payments:?\s+Process open items$/i
+  'qm-pt1-t20-billing-posted': /^(?:Document Flow|Manage Billing Documents)$/i,
+  'qm-pt1-t21-payment-clearing': /^(?:Post Customer Payment|Post Incoming Payments:?\s+Process open items)$/i
+}
+
+export function qmEvidenceIssue(name, title, text, material) {
+  const expected = qmEvidenceTitles[name]
+  if (!expected) return null
+  if (!expected.test(title.trim())) return 'Wrong evidence screen. Reopen the required SAP view before capture.'
+  if (['qm-lab2-t7-lot', 'qm-lab2-t8-valuated', 'qm-pt1-t17-confirmation'].includes(name) &&
+      !new RegExp(`\\b${escRe(material)}\\b`, 'i').test(text)) return `The evidence screen does not show the account's material ${material}.`
+  if (name === 'qm-lab2-t8-valuated' && (text.match(/\bValuated\b/gi) || []).length < 2) return 'Both characteristics must visibly show Valuated before capture.'
+  if (name === 'qm-pt1-t20-billing-posted' && !/\bCompleted\b/i.test(text)) return 'SAP does not visibly show Completed. Verify the posted invoice before capture.'
+  if (name === 'qm-pt1-t21-payment-clearing') {
+    if (!/\b(?:Balance|Not assigned)\s*:?\s*(?:[A-Z]{3}\s*)?0[.,]00(?![\d.,])/i.test(text)) return 'A zero clearing balance is not visible. Do not post until the exact open item is matched.'
+    if (/^Post Customer Payment$/i.test(title.trim()) && !/Items to Be Cleared\s*\(1\)/i.test(text)) return 'Exactly one open item must be visibly selected for clearing.'
+  }
+  return null
+}
+const qmReferences = {
+  poNumber: 'Task 5 stock transport order', lotNumber: 'Task 7 inspection lot', bpNumber: 'Task 1 business partner',
+  putawayTo: 'Task 11 putaway transfer order', salesOrder: 'Task 13 sales order', outboundDelivery: 'Task 14 outbound delivery',
+  pickingTo: 'Task 16 picking transfer order', invoice: 'Task 19 invoice'
+}
+const qmSuccessPatterns = {
+  5: ['poNumber', /(?:Stock Transp\. Order|Stock Transport Order) created under the number (\d{10})\b/i],
+  11: ['putawayTo', /Transfer order (\d{4,10}) created\b/i],
+  13: ['salesOrder', /Standard Order (\d{1,10}) has been saved\b/i],
+  14: ['outboundDelivery', /Outbound Delivery (\d{8,10}) has been saved\b/i],
+  16: ['pickingTo', /Transfer order (\d{4,10}) created\b/i],
+  19: ['invoice', /(?:Billing document|Invoice) (\d{8,10}) (?:has been )?saved\b/i]
+}
+export function qmSuccessReference(task, before, after) {
+  if (!after || after === before || !qmSuccessPatterns[task]) return null
+  const [key, pattern] = qmSuccessPatterns[task]
+  const value = after.match(pattern)?.[1]
+  return value ? [key, value] : null
 }
 const sessionLost = /timed out|session.*(expired|ended)/i
 const shellTitle = /^(?:SAP(?: Easy Access)?|Home|Logon|SAP Fiori Launchpad)$/i
@@ -375,9 +410,19 @@ export class Job {
     const checked = await this.verify('SAP screen checked')
     if (!checked.ok) return checked.reason
     if (popup && ERR_RE.test(popup)) return 'SAP has an open error dialog. Review it on the canvas before continuing.'
-    const expected = step && qmEvidenceTitles[step.name]
-    if (expected && !expected.test(screen.title.trim())) return `Wrong evidence screen for ${step.caption}. Reopen the required WebGUI view before capture.`
-    return null
+    if (!step || !qmEvidenceTitles[step.name]) return null
+    const bodyText = await p.evaluate(() => {
+      const read = (doc) => {
+        const values = [...doc.querySelectorAll('input:not([type=hidden]):not([type=password])')].filter(el => {
+          const box = el.getBoundingClientRect()
+          return box.width > 0 && box.height > 0 && doc.defaultView.getComputedStyle(el).visibility !== 'hidden'
+        }).map(el => el.value)
+        return [doc.body?.innerText || '', ...values].join('\n')
+      }
+      const frames = [...document.querySelectorAll('iframe')].filter(el => el.getBoundingClientRect().width > 20 && el.getBoundingClientRect().height > 20)
+      return [read(document), ...frames.map(el => el.contentDocument ? read(el.contentDocument) : '')].join('\n')
+    })
+    return qmEvidenceIssue(step.name, screen.title, bodyText, this.plan.data.material)
   }
 
   async exec(s) {
@@ -409,12 +454,13 @@ export class Job {
       if (s.optional && this.job.mode === 'auto') return { skipped: true, reason: `${s.label} is optional` }
       const instruction = sub(s.instruction || '')
       const values = s.values ? Object.fromEntries(Object.entries(s.values).map(([k, v]) => [k, sub(v)])) : undefined
-      const resolveMissing = (value) => value.replace(/\{(bpNumber|poNumber|lotNumber)\}/g, (_, key) => ({ bpNumber: '[look up the verified Task 1 business partner number]', poNumber: '[look up the verified Task 5 stock transport order number]', lotNumber: '[look up the verified Task 7 inspection lot number]' })[key])
+      const resolveMissing = (value) => value.replace(/\{(\w+)\}/g, (token, key) => Object.hasOwn(qmReferences, key) ? `[look up the verified ${qmReferences[key]} number]` : token)
       const missing = (value) => resolveMissing(value) !== value
       const lookup = Object.values(values || {}).some(missing) || missing(instruction)
       const prompt = { title: s.label, manual: true, required: this.qmWorkflow && !s.optional,
         instruction: this.qmWorkflow ? `${resolveMissing(instruction)}${lookup ? ' Match the referenced record to your account in SAP before proceeding.' : ''}` : instruction,
         values: this.qmWorkflow && values ? Object.fromEntries(Object.entries(values).filter(([, v]) => !missing(v))) : values }
+      const priorMessage = this.qmWorkflow && qmSuccessPatterns[s.task] ? await statusbar(p) : ''
       while (!this.aborted) {
         if (this.qmWorkflow && p.isClosed()) return { ok: false, blocked: true, reason: browserLostReason }
         const dcs = await this.handoff(prompt, s.key)
@@ -429,7 +475,15 @@ export class Job {
         } catch {
           problem = 'SAP could not be read reliably after the handoff.'
         }
-        if (!problem) return { ok: true, warn: true, manual: true, note: `${s.label}: acknowledged by operator; document identity and outcome not independently verified`, statusbar: await statusbar(p) }
+        if (!problem) {
+          const message = await statusbar(p)
+          const ref = qmSuccessReference(s.task, priorMessage, message)
+          if (ref && !this.ctx.vars[ref[0]]) {
+            this.ctx.vars[ref[0]] = ref[1]
+            this.ev('info', `SAP message reference: ${ref[0]} ${ref[1]}. Verify against document history before posting.`, s.key)
+          }
+          return { ok: true, warn: true, manual: true, note: `${s.label}: acknowledged by operator; document identity and outcome not independently verified`, statusbar: message }
+        }
         // Recheck only; do not put the original Save/Post directions back on screen.
         Object.assign(prompt, { title: 'Recheck SAP before continuing', error: problem, values: undefined,
           instruction: 'Resolve the visible issue, then reopen the exact SAP document or its history and verify the outcome before continuing. Do not repeat an uncertain Save or Post.' })

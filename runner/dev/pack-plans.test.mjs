@@ -160,6 +160,27 @@ test('QM acknowledgement rechecks visible errors without repeating posting instr
   } finally { await browser.close() }
 })
 
+test('QM references are selected by task and never taken from an unchanged message', async () => {
+  const { qmSuccessReference } = await import('../src/index.mjs')
+  const message = 'Success: Transfer order 0000004242 created'
+  assert.deepEqual(qmSuccessReference(11, '', message), ['putawayTo', '0000004242'])
+  assert.deepEqual(qmSuccessReference(16, '', message), ['pickingTo', '0000004242'])
+  assert.equal(qmSuccessReference(16, message, message), null)
+  assert.equal(qmSuccessReference(16, '', 'Transfer order 0000004242 confirmed'), null)
+  assert.equal(qmSuccessReference(21, '', message), null)
+})
+
+test('QM evidence checks account material, both results, and exactly one Fiori clearing item', async () => {
+  const { qmEvidenceIssue } = await import('../src/index.mjs')
+  assert.match(qmEvidenceIssue('qm-lab2-t8-valuated', 'Record Inspection Results', 'ORWN1613 Valuated', 'ORWN1613'), /Both characteristics/)
+  assert.match(qmEvidenceIssue('qm-lab2-t8-valuated', 'Record Inspection Results', 'ORWN1614 Valuated Valuated', 'ORWN1613'), /material/)
+  assert.equal(qmEvidenceIssue('qm-lab2-t8-valuated', 'Record Inspection Results', 'ORWN1613 Valuated Valuated', 'ORWN1613'), null)
+  const clearing = text => qmEvidenceIssue('qm-pt1-t21-payment-clearing', 'Post Customer Payment', text, 'ORWN1613')
+  assert.match(clearing('Balance: -25,000.00 USD Items to Be Cleared (1)'), /zero/)
+  assert.match(clearing('Balance: 0.00 USD Items to Be Cleared (0)'), /Exactly one/)
+  assert.equal(clearing('Balance: 0.00 USD Items to Be Cleared (1)'), null)
+})
+
 test('Part II evidence rejects the wrong WebGUI view and closed pages cannot recover', async () => {
   const { chromium } = await import('playwright')
   const { Job } = await import('../src/index.mjs')
@@ -179,7 +200,10 @@ test('Part II evidence rejects the wrong WebGUI view and closed pages cannot rec
     await job.page.setContent('<title>Change Billing Documents</title><button>Continue</button>')
     assert.match((await job.exec(shot)).reason, /Wrong evidence screen/)
     assert.equal(uploads, 0)
-    await job.page.setContent('<title>Document Flow</title><button>Details</button>')
+    await job.page.setContent('<title>Document Flow</title><button>Details</button><p>To Be Posted</p>')
+    assert.match((await job.exec(shot)).reason, /show Completed/)
+    assert.equal(uploads, 0)
+    await job.page.setContent('<title>Document Flow</title><button>Details</button><p>Billing Document Status: Completed</p>')
     assert.equal((await job.exec(shot)).ok, true)
     assert.equal(uploads, 1)
     await job.page.close()
