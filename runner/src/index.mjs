@@ -59,7 +59,7 @@ const isErr = async (page) => page.evaluate(() => !!document.querySelector('[cla
 
 const qmEvidenceTitles = {
   'qm-lab2-t7-lot': /^(?:Inspection Lot|Display Inspection Lot\b.*)$/i,
-  'qm-lab2-t8-valuated': /^(?:Record Inspection Results|Results Recording\b.*)$/i,
+  'qm-lab2-t8-valuated': /^(?:Record Inspection Results|Record Results: Characteristic Overview|Results Recording\b.*)$/i,
   'qm-pt1-t17-confirmation': /^Confirm Transfer Order: Overview of Transfer Order Items$/i,
   'qm-pt1-t20-billing-posted': /^(?:Document Flow|Manage Billing Documents)$/i,
   'qm-pt1-t21-payment-clearing': /^(?:Post Customer Payment|Post Incoming Payments:?\s+Process open items)$/i
@@ -422,7 +422,15 @@ export class Job {
       const frames = [...document.querySelectorAll('iframe')].filter(el => el.getBoundingClientRect().width > 20 && el.getBoundingClientRect().height > 20)
       return [read(document), ...frames.map(el => el.contentDocument ? read(el.contentDocument) : '')].join('\n')
     })
-    return qmEvidenceIssue(step.name, screen.title, bodyText, this.plan.data.material)
+    const issue = qmEvidenceIssue(step.name, screen.title, bodyText, this.plan.data.material)
+    if (issue) return issue
+    const expectedLot = this.ctx.vars.lotNumber
+    if (step.name === 'qm-lab2-t8-valuated' && /^\d{8,14}$/.test(expectedLot || '')) {
+      const lots = new Set(screen.els.filter(e => e.k === 'input' && /^(?:Inspection|Insp\.?)\s+Lot(?:\s+(?:Number|No\.?))?:?$/i.test(e.t) && /^\d{8,14}$/.test(e.v.trim()))
+        .map(e => e.v.trim().replace(/^0+/, '')))
+      if (lots.size !== 1 || !lots.has(expectedLot.replace(/^0+/, ''))) return `The inspection lot field must show Task 7 lot ${expectedLot} before capture. Verify the lot against the original goods issue.`
+    }
+    return null
   }
 
   async exec(s) {

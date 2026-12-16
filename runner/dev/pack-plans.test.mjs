@@ -181,6 +181,30 @@ test('QM evidence checks account material, both results, and exactly one Fiori c
   assert.equal(clearing('Balance: 0.00 USD Items to Be Cleared (1)'), null)
 })
 
+test('Task 8 evidence requires the Task 7 lot in the inspection lot field when known', async () => {
+  const { chromium } = await import('playwright')
+  const { Job } = await import('../src/index.mjs')
+  const browser = await chromium.launch()
+  try {
+    const packId = 'it2406_07_lab2'
+    const plan = planFor(user, [8], packId, 'auto')
+    const job = new Job({ mode: 'auto', sapUser: user, packId }, plan, browser)
+    job.page = await browser.newPage()
+    job.ctx.vars.lotNumber = '020000000600'
+    const shot = plan.steps.find(s => s.task === 8 && s.op === 'shot')
+    const screen = field => job.page.setContent(`<title>Record Results: Characteristic Overview</title>
+      <button>Details</button><p>${plan.data.material} Valuated Valuated 020000000600</p>${field}`)
+    await screen('<input aria-label="Insp. Lot" value="20000000596">')
+    assert.match(await job.qmScreenIssue(shot), /Task 7 lot 020000000600/)
+    await screen('<input aria-label="Inspection lot number" value="20000000600">')
+    assert.equal(await job.qmScreenIssue(shot), null)
+    await screen('<input aria-label="Material document" value="20000000600">')
+    assert.match(await job.qmScreenIssue(shot), /Task 7 lot/)
+    delete job.ctx.vars.lotNumber
+    assert.equal(await job.qmScreenIssue(shot), null)
+  } finally { await browser.close() }
+})
+
 test('Part II evidence rejects the wrong WebGUI view and closed pages cannot recover', async () => {
   const { chromium } = await import('playwright')
   const { Job } = await import('../src/index.mjs')
