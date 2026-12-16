@@ -94,6 +94,21 @@ test('SAP field lookup uses exact labels and excludes value-help buttons', async
   } finally { await browser.close() }
 })
 
+test('SAP canvas captures linked labels for fields without a title', async () => {
+  const { chromium } = await import('playwright')
+  const { captureDom } = await import('../src/sap.mjs')
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage()
+    await page.setContent('<span id="planning">Planning</span><span id="group">Group</span><input id="planning-field" title=" " aria-labelledby="planning missing group" value="E3"><input id="material-field" title="Material Number" aria-labelledby="planning">')
+    const fields = (await captureDom(page)).els.filter(el => el.k === 'input')
+    assert.deepEqual(fields.map(({ id, t, v }) => [id, t, v]), [
+      ['planning-field', 'Planning Group', 'E3'],
+      ['material-field', 'Material Number', '']
+    ])
+  } finally { await browser.close() }
+})
+
 
 test('all 21 QM tasks map legacy and current plans to guarded WebGUI entry', () => {
   for (const [pack, codes] of [['it2406_07_lab2', 'BP MM01 QV51 QP01 ME21N MIGO QA03 QE51N QA11 MIGO'], ['it2406_07_pt1', 'LB11 LT12 VA01 VL01N VL02N LT03 LT12 VL02N VF01 VF02 F-28']]) {

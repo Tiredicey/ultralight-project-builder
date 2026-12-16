@@ -79,7 +79,12 @@ export async function captureDom(page, target) {
         if (s.visibility === 'hidden' || s.display === 'none') return null
         return { left, top, width: r.width, height: r.height }
       }
-      const labelOf = (el) => el.getAttribute('title') || el.getAttribute('aria-label') || (el.id && doc.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent) || el.getAttribute('placeholder') || ''
+      const labelOf = (el) => {
+        const linked = (el.getAttribute('aria-labelledby') || '').trim().split(/\s+/)
+          .map((id) => id && doc.getElementById(id)?.textContent?.trim()).filter(Boolean).join(' ')
+        return el.getAttribute('title')?.trim() || el.getAttribute('aria-label')?.trim() || linked ||
+          (el.id && doc.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent) || el.getAttribute('placeholder') || ''
+      }
       const seen = new Set()
       const push = (el, k) => {
         if (seen.has(el) || out.length >= 450) return
