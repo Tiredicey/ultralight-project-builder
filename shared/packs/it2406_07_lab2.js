@@ -43,7 +43,7 @@ export const TASKS = [
     id: 2, title: 'Extend Material Master with QM View', role: 'Warehouse Supervisor', area: 'QM', txn: 'MM01', shot: false,
     steps: (d) => [
       S({ op: 'txn', code: 'MM01', label: 'Open Create Material (MM01)' }),
-      S({ op: 'manual', label: 'Add Quality Management view', instruction: `Material "${d.material}", Industry: Mechanical Engineering. Select Quality Management and Create views selected for Plant ${d.plantSupply}. Open Insp. Setup, add Inspection Type 02 (Active), uncheck Automatic UD, and Save.`, values: { Material: d.material, Plant: d.plantSupply, 'Insp. Type': '02 (Active, Auto UD off)' } })
+      S({ op: 'manual', label: 'Add Quality Management view', instruction: `Check MM03 first. If the QM view already exists for Plant ${d.plantSupply}, verify its inspection setup and use MM02 only if changes are needed. Otherwise in MM01 enter ${d.material} and Industry M (Mechanical engineering). Acknowledge the copied Finished Product type warning if shown. Select Quality Management using the row selector at the left (not the view text), check Create views selected, and enter Plant ${d.plantSupply}. In Insp. Setup add type 02 only if absent, mark it Active, and use Check to open its details. Clear Automatic UD, continue, and save. Reopen in MM03 and verify type 02 is Active and Automatic UD is off for the same material and plant.`, values: { Material: d.material, Plant: d.plantSupply, 'Insp. Type': '02 (Active, Auto UD off)' } })
     ]
   },
   {
