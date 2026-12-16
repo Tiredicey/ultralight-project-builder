@@ -50,7 +50,7 @@ export const TASKS = [
     id: 3, title: 'Create Quality Info Record - Sales', role: 'Warehouse Supervisor', area: 'QM', txn: 'QV51', shot: false,
     steps: (d) => [
       S({ op: 'fioriApp', app: 'Create Quality Info Record', label: 'Open Create Quality Info Record - Sales' }),
-      S({ op: 'manual', label: 'Create Quality Info Record', instruction: `Enter Sales Org ${d.salesOrg}, Material ${d.material}, Customer {bpNumber}. Set Inspection to "Before delivery" and Save.`, values: { 'Sales Org': d.salesOrg, Material: d.material, Customer: '{bpNumber}', Inspection: 'Before delivery' } })
+      S({ op: 'manual', label: 'Create Quality Info Record', instruction: `Use the SAP-assigned customer number from Task 1, including when resuming without a captured number. In WebGUI, check QV53 for customer {bpNumber} and sales organization ${d.salesOrg} before creating. If ${d.material} is absent, use QV51 with the same customer and sales organization, choose Control data → New Info Record, enter the material, and confirm Before delivery is selected. Choose Continue and save. In QV53 reopen the same customer and sales organization, select the material using the row checkbox, and choose Info Record Details to verify Before delivery persisted.`, values: { 'Sales Org': d.salesOrg, Material: d.material, Customer: '{bpNumber}', Inspection: 'Before delivery' } })
     ]
   },
   {
